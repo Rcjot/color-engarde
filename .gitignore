@@ -1,0 +1,52 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Test, lint, and notebook caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Model weights and downloaded data
+cache/
+checkpoints/
+models/
+weights/
+*.safetensors
+*.bin
+
+# Experiment artifacts
+outputs/databases/
+outputs/checkpoints/
+outputs/logs/
+outputs/results/
+
+# Local datasets and calibration text
+data/
+datasets/
+*.txt
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Docs
+docs/misc/
+
+third_party/
+data/
