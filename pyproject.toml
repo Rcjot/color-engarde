@@ -9,8 +9,6 @@ version = "0.1.0"
 description = "Context-aware, parameter-conditioned photographic image enhancement"
 requires-python = ">=3.11"
 dependencies = [
-    "torch>=2.1",
-    "torchvision>=0.16",
     "numpy>=1.24",
     "rawpy>=0.19",
     "tifffile>=2023.7",
