@@ -1,0 +1,52 @@
+"""Model package save/load and compatibility validation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Mapping
+
+import torch
+
+from .registry import get_model_class
+
+
+REQUIRED_PACKAGE_KEYS = {
+    "model_state_dict", "architecture_name", "base_channels",
+    "preference_feature_order", "expert_id_mapping", "preference_mean", "preference_std",
+}
+
+
+def save_model_package(path: str | Path, model: torch.nn.Module, package: Mapping) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(package)
+    payload["model_state_dict"] = model.state_dict()
+    payload.setdefault("architecture_name", "conditioned_unet_film")
+    payload.setdefault("preference_feature_order", [
+        "pref_exposure", "pref_contrast", "pref_temperature", "pref_tint",
+        "pref_shadows", "pref_vibrance", "pref_saturation",
+    ])
+    payload.setdefault("expert_id_mapping", {"A": 0, "B": 1, "C": 2, "D": 3, "E": 4})
+    torch.save(payload, path)
+
+
+def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    payload = torch.load(path, map_location=device, weights_only=False)
+    missing = REQUIRED_PACKAGE_KEYS.difference(payload)
+    if missing:
+        raise ValueError(f"Incompatible model package; missing keys: {sorted(missing)}")
+    architecture = str(payload["architecture_name"])
+    model_class = get_model_class(architecture)
+    model = model_class(
+        base_channels=int(payload["base_channels"]),
+        preference_dim=int(payload.get("preference_dim", 7)),
+        expert_count=int(payload.get("expert_count", 5)),
+        condition_dim=int(payload.get("condition_dim", 64)),
+    )
+    model.load_state_dict(payload["model_state_dict"])
+    model.to(device)
+    model.eval()
+    return model, payload

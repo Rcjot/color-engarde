@@ -29,17 +29,23 @@ dev = [
     "ipykernel>=6.25",
 ]
 
+ui = [
+    "gradio>=4.44",
+]
+
 experiment = [
     "wandb>=0.17",
 ]
 
 [project.scripts]
-colorgrade-inspect = "colorgrade.data.inspect:main"
-colorgrade-validate = "colorgrade.data.validate:main"
-colorgrade-train = "colorgrade.training.train:main"
+colorengarde-ui = "colorengarde.ui.gradio_app:main"
+colorengarde-train = "colorengarde.training.train:main"
+colorengarde-infer = "colorengarde.inference.predictor:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+
