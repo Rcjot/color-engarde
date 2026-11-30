@@ -20,7 +20,6 @@ htmlcov/
 # Model weights and downloaded data
 cache/
 checkpoints/
-models/
 weights/
 *.safetensors
 *.bin
