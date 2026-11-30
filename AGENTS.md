@@ -1,8 +1,8 @@
 # AGENTS.md — FiveK Color-Grading Assistant
 
-**Project status:** GO on the project direction; pilot data validation is still in progress.  
-**Last reconciled:** 2026-11-28  
-**Primary project:** Preference-conditioned, content-aware photographic enhancement using MIT-Adobe FiveK.
+**Project status:** GO; pilot image preprocessing is complete, and preference/expert conditioning integration is the immediate implementation milestone.  
+**Last reconciled:** 2026-11-30  
+**Primary project:** Expert- and Develop-preference-conditioned photographic enhancement using MIT-Adobe FiveK.
 
 This file is the working design and implementation contract for anyone (including an AI coding assistant) modifying this project. Read it together with `PROJECT_PROGRESS.md` before proposing or implementing changes.
 
@@ -12,55 +12,62 @@ This file is the working design and implementation contract for anyone (includin
 
 Build a photo-enhancement system that accepts:
 
-1. an input photograph; and
-2. a set of user-selected editing preferences represented as a numerical control vector;
+1. an input photograph;
+2. a numerical vector of Lightroom Develop/editing preferences; and
+3. a categorical expert profile identifying one of the five FiveK expert-edit distributions (A–E);
 
-and generates an edited photograph that reflects those preferences while responding to the content of the image.
+and generates an edited photograph that reflects the requested Develop values and selected expert profile while responding to the content of the image.
 
-The system is **not** intended to be a chatbot, a natural-language photo critic, or merely a collection of fixed filters/presets. The central technical idea is a learned, preference-conditioned image-to-image model.
+The system is **not** intended to be a chatbot, a natural-language photo critic, or merely a collection of fixed filters/presets. The central technical idea is a learned, conditional image-to-image model.
 
 ### 1.1 Working model definition
 
-The initial model is described by:
+The working model is:
 
 \[
-\hat{Y} = f\_\theta(X, P)
+\hat{Y} = f_\theta(X, P, E)
 \]
 
 where:
 
 - \(X\) is a consistently developed RGB rendering of the original photograph;
-- \(P\) is a numerical vector describing the desired Develop/editing settings;
-- \(f\_\theta\) is the trained image-enhancement network; and
+- \(P\) is the seven-value numerical vector describing the requested Develop/editing settings;
+- \(E\) is the categorical expert identity (A, B, C, D, or E);
+- \(f_\theta\) is the trained image-enhancement network; and
 - \(\hat{Y}\) is the model-generated edited RGB image.
 
-For a training example, the target image is \(Y\), the corresponding expert-edited TIFF. The model is trained to make \(\hat{Y}\) resemble \(Y\) while being conditioned on the matching expert settings \(P\).
+For a training example, the target image is \(Y\), the corresponding expert-edited TIFF. The model is trained to make \(\hat{Y}\) resemble \(Y\) while receiving both the matching Develop settings and the identity of the expert whose rendition is the target.
 
-The model does **not** infer the user's preference from the photograph. The preference vector is an explicit input. Image content and the preference vector play different roles:
+The model does **not** infer the Develop preferences from the photograph. Both conditions are explicit inputs. They have different roles:
 
 - **Image content, \(X\):** tells the network what is present in the photograph and where it is. This gives the model spatial context for applying an edit.
-- **Preference vector, \(P\):** tells the network what kind of global Develop treatment is requested and how strongly its controls are set.
+- **Develop preferences, \(P\):** describe the numerical global Develop controls requested for the output.
+- **Expert identity, \(E\):** selects one of the five expert-conditioned rendition profiles represented in the training data. It is categorical, not continuous or ordinal. It is not a substitute for the Develop vector.
 
-The research idea is that the network can learn to apply a requested adjustment differently depending on image content, rather than applying the same fixed pixel operation everywhere. For example, a requested highlight reduction may have different spatial consequences in a bright sky than in a face or a reflective object. This is a hypothesis to evaluate, not a result that may be assumed in advance.
+The working hypothesis is that the network can learn to apply requested adjustments differently depending on image content, Develop values, and the selected expert profile. For example, a requested exposure or shadow change may have different spatial consequences in a bright sky than in a face or reflective object. This is a hypothesis to evaluate, not a result that may be assumed in advance.
 
 ### 1.2 Working dataset/model direction
 
 - **Dataset:** MIT-Adobe FiveK.
 - **Model input image:** RGB rendering developed consistently from an original FiveK DNG.
-- **Model condition:** Develop/editing parameters extracted from the Lightroom/Camera Raw record corresponding to one expert edit.
+- **Numeric condition:** the seven selected Develop parameters extracted from the Lightroom/Camera Raw record corresponding to one expert edit.
+- **Categorical condition:** expert identity A–E for the corresponding rendition.
 - **Training target:** the matching expert-edited TIFF (A, B, C, D, or E).
 - **Initial architecture:** a compact conditional U-Net.
-- **Condition encoder:** an MLP that maps the parameter vector into a learned condition embedding.
-- **Condition injection:** feature modulation at one or more U-Net stages (FiLM-style modulation is a candidate). The exact injection locations and architecture are proposals to implement and compare, not completed decisions.
-- **Baseline:** an image-only U-Net, which receives \(X\) but not \(P\), to test whether the explicit editing condition adds value.
+- **Numeric condition encoder:** an MLP that maps the seven-value parameter vector into a learned embedding.
+- **Expert condition encoder:** a learned embedding for the five expert IDs.
+- **Condition fusion/injection:** combine the numeric and expert embeddings, then inject the joint condition into one or more U-Net feature stages. FiLM-style modulation is the preferred initial implementation candidate.
+- **Baseline:** retain an image-only U-Net that receives \(X\) but neither \(P\) nor \(E\), to test whether conditioning improves the result.
+
+The initial implementation should make the model accept all three inputs: image, preferences, and expert ID. A later user interface may expose the expert identity as an expert/profile selector; it must not silently infer or omit this input.
 
 A conventional/global image-adjustment baseline may also be useful, provided it can be implemented fairly and reproducibly.
 
-The project direction is approved. The exact continuous-control training pipeline is not fully validated until the Lightroom settings can be mapped reliably to the pilot's expert TIFFs and the image preprocessing pipeline is fixed.
+The project direction is approved. The pilot image pipeline and image-only model sanity check have been exercised, but the complete preference- and expert-conditioned training pipeline is not yet validated. The full catalog survey establishes aggregate settings availability; it does not by itself provide a complete per-rendition preference manifest.
 
-### 1.3 Meaning of the parameter vector
+### 1.3 Meaning of the conditions
 
-The base design treats \(P\) as a vector of **desired Develop control values**, using a documented parameter schema derived from the Lightroom/Camera Raw settings. During training, \(P\_{i,e}\) is taken from expert \(e\)'s Lightroom edit of image \(i\). During inference, the user-supplied vector must follow the same feature definitions, units, ordering, categorical encodings, and normalization.
+The base design treats \(P\) as a vector of **absolute/final Develop control values** recorded for the intended edit. During training, \(P_{i,e}\) is taken from expert \(e\)'s Lightroom edit of image \(i\). During inference, the user-supplied vector must follow the same feature definitions, units, ordering, missing-value policy, and normalization.
 
 Do not casually switch between these different meanings:
 
@@ -70,28 +77,41 @@ Do not casually switch between these different meanings:
 
 The current training labels are Lightroom Develop settings, not arbitrary natural-language instructions or relative deltas. Therefore, the initial inference contract should use direct numerical controls that map to the training schema. A future UI may translate a high-level preference into a numerical vector, but that translation is a separate component and must be defined and evaluated. Do not claim that the network understands a word like “cinematic” unless such a condition is explicitly represented in its inputs and supported by training data.
 
+The expert ID \(E\) identifies the target expert profile represented by the training rendition. It must be explicitly supplied during training and inference. It does not replace \(P\), and it must not be encoded as a numeric slider or treated as an ordered quantity.
+
 The values in \(P\) should not automatically be interpreted as adjustments relative to the rawpy rendering. The rawpy DNG rendering and Lightroom's Develop pipeline are not guaranteed to share the same zero point or rendering defaults. Document this distinction.
 
-### 1.4 Initial candidate controls
+### 1.4 Initial seven-control schema
 
-Begin by auditing a compact, interpretable set of global Develop controls. Candidate fields are:
+The initial compact numeric preference vector is fixed to these seven fields, in this exact order:
 
-- Exposure
-- Contrast
-- Temperature / white-balance temperature
-- Tint
-- Highlights
-- Shadows
-- Whites
-- Blacks
-- Vibrance
-- Saturation
+1. `Exposure`
+2. `Contrast`
+3. `Temperature`
+4. `Tint`
+5. `Shadows`
+6. `Vibrance`
+7. `Saturation`
 
-This is a candidate list, not a final schema. Include a field only after verifying its availability, meaning, units, and extraction behavior in the catalog records. Some fields may be absent when Lightroom uses defaults, represented categorically, or stored differently depending on camera/white-balance mode.
+Corresponding manifest/tensor order:
 
-The catalog contains more Develop properties than this compact set. A very small vector can omit important parts of an expert edit; blindly using every available property can also introduce difficult-to-encode settings, irrelevant fields, and data-quality problems. Keep the full extracted settings for traceability, then construct an explicit, curated model-control schema. Consider a compact-versus-broader conditioning ablation once the pilot pipeline is trustworthy.
+```python
+PREFERENCE_COLUMNS = [
+    "pref_exposure",
+    "pref_contrast",
+    "pref_temperature",
+    "pref_tint",
+    "pref_shadows",
+    "pref_vibrance",
+    "pref_saturation",
+]
+```
 
----
+This is the initial implementation schema based on the full-catalog survey, not a claim that these seven fields capture every creative decision in an expert TIFF. The schema and order must be versioned and saved with the model checkpoint.
+
+Highlights, Whites, and Blacks are not part of the initial seven-value vector because the survey did not establish numeric coverage under the expected keys. `HighlightRecovery_legacy` was observed, but it is a legacy property and must not be silently relabeled as the modern Highlights control. These fields may be reconsidered only through a separate, evidence-based schema revision.
+
+Keep the full extracted settings dictionaries for traceability. Do not silently replace missing or non-numeric values in the seven required fields with zero. A record is eligible for the initial conditioned dataset only when all seven values are present, numeric, and finite, in addition to having a valid active settings record and matching image pair.
 
 ## 2. Dataset provenance and directory policy
 
@@ -299,13 +319,14 @@ One original photograph can contribute up to five expert-conditioned examples.
 For original photograph \(i\) and expert \(e\):
 
 - \(X_i\): the one consistently developed RGB rendering of the original DNG;
-- \(P\_{i,e}\): the Develop parameter vector for expert \(e\)'s edit of photograph \(i\);
-- \(Y\_{i,e}\): the corresponding expert-edited TIFF.
+- \(P_{i,e}\): the seven-value Develop parameter vector for expert \(e\)'s edit of photograph \(i\);
+- \(E_e\): the categorical identity of expert \(e\) (A–E);
+- \(Y_{i,e}\): the corresponding expert-edited TIFF.
 
 The training record is:
 
 \[
-(X*i, P*{i,e}, Y\_{i,e})
+(X_i, P_{i,e}, E_e, Y_{i,e})
 \]
 
 Example file relationship:
@@ -319,29 +340,40 @@ processed/tiff16_d/a1384-dvf_095.tif
 processed/tiff16_e/a1384-dvf_095.tif
 ```
 
-This produces five possible records:
+This produces up to five possible records:
 
 ```text
-(X_i, P_i,A, Y_i,A)
-(X_i, P_i,B, Y_i,B)
-(X_i, P_i,C, Y_i,C)
-(X_i, P_i,D, Y_i,D)
-(X_i, P_i,E, Y_i,E)
+(X_i, P_i,A, A, Y_i,A)
+(X_i, P_i,B, B, Y_i,B)
+(X_i, P_i,C, C, Y_i,C)
+(X_i, P_i,D, D, Y_i,D)
+(X_i, P_i,E, E, Y_i,E)
 ```
 
-These are five separate preference-conditioned examples sharing the same original input. They are **not** five pairings between experts, and they are not five independent source photographs.
+These are five separate expert-conditioned examples sharing the same original input. They are **not** five pairings between experts, and they are not five independent source photographs.
 
-A valid record requires all three components to correspond:
+A valid conditioned record requires all four components to correspond:
 
 1. the correct original DNG;
-2. the Lightroom settings for the selected expert's edit of that exact original; and
-3. the TIFF from that same expert for that exact original.
+2. the active Lightroom settings for the selected expert's edit of that exact original;
+3. the expert identity associated with that catalog collection; and
+4. the TIFF from that same expert for that exact original.
 
-A filename match between the DNG and TIFF is established for the current 45 pilot pairs. The Lightroom settings-to-TIFF association must be validated for all nine pilot photographs before claiming that all 45 preference-conditioned triples are complete.
+The manifest should preserve all expected records, including records that fail one of these checks. Eligibility is a separate flag. A record enters the conditioned Dataset only when the DNG/TIFF pair exists, the active settings block is valid, and all seven numeric preferences are present and finite.
 
-Do not use expert identity (A–E) as the base model's condition unless the design is deliberately changed and evaluated. In the intended base model, the user controls are represented by \(P\); the expert label is provenance identifying which TIFF and Lightroom record form the training example.
+Keep all five expert categories A–E. Do not discard an entire expert because some individual catalog records are missing settings. The expert ID mapping is fixed as:
 
----
+```python
+EXPERT_TO_ID = {
+    "A": 0,
+    "B": 1,
+    "C": 2,
+    "D": 3,
+    "E": 4,
+}
+```
+
+All renditions of one source photograph must remain in the same train/validation/test partition, regardless of expert ID.
 
 ## 4. Lightroom catalog and Develop-settings rules
 
@@ -417,7 +449,7 @@ Rules:
 6. Save the parameter order and normalization metadata with each model checkpoint. A checkpoint without its compatible control schema is incomplete for inference.
 7. Do not silently clamp unusual user values to the training range. Detect and report out-of-range values; any clipping policy must be explicit and evaluated.
 
-A compact initial vector may use the candidate global controls in Section 1.4. However, Lightroom edits may include additional settings such as tone curves, HSL/color-mixer adjustments, color grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, transforms, crops, or local masks. Audit which of these vary across experts and decide deliberately what the model conditions on and what is excluded.
+The initial model must use the seven-control schema fixed in Section 1.4. Lightroom edits may include additional settings such as tone curves, HSL/color-mixer adjustments, color grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, transforms, crops, or local masks. Keep these outside the initial vector unless a later schema revision is justified by an explicit audit and implemented consistently across training and inference.
 
 ### 4.6 Catalog safety
 
@@ -425,6 +457,29 @@ A compact initial vector may use the candidate global controls in Section 1.4. H
 - Never modify, migrate, or overwrite the user's original Lightroom catalog.
 - Do not run an indiscriminate extraction over all 60,000 image/version records merely for completeness. Validate the nine pilot source images first; then extract the expert records identified through the five A–E collections.
 - Export extracted metadata into project-owned files under `data/metadata/`; do not write derived metadata back into the catalog.
+
+### 4.7 Full-catalog active-settings survey (Notebook 02B)
+
+The full-catalog survey was completed for the five A–E expert collections:
+
+- Expected expert renditions: **25,000** (5,000 per expert).
+- Records with a valid active settings block (`HasSettings=True`): **24,204** (96.816%).
+- Records without a valid active settings block: **796**.
+- Expert A: 4,276 valid / 5,000 (724 missing or unusable).
+- Expert B: 5,000 valid / 5,000.
+- Expert C: 5,000 valid / 5,000.
+- Expert D: 4,928 valid / 5,000 (72 missing or unusable).
+- Expert E: 5,000 valid / 5,000.
+
+Do **not** exclude Experts A or D wholesale. Retain all five expert identities and exclude only individual renditions that fail the sample-level eligibility checks.
+
+The seven-control audit found that Exposure, Contrast, Shadows, Vibrance, and Saturation had numeric values in the active records surveyed. Temperature and Tint each had a small number of missing or non-numeric values (three per expert in the reported audit). Expert A also had one missing Vibrance value and one missing Saturation value. These aggregate counts do not establish the final eligible-record count because missing values may overlap with records lacking active settings. Compute eligibility from individual rows and report overlap explicitly.
+
+The survey did not find numeric coverage under the expected keys for Highlights, Whites, or Blacks. The legacy `HighlightRecovery_legacy` property was present, but it is not equivalent by definition to the modern Highlights slider and is excluded from the initial schema.
+
+**Important scope distinction:** Notebook 02B is an aggregate catalog survey. Its summary statistics do not constitute an exported, joined, record-level settings manifest for all 25,000 renditions. Full FiveK conditioned training still requires record-level expert mapping and extraction of each rendition's seven values, joined to its exact DNG/TIFF pair.
+
+For the nine-image pilot, the active-settings audit found 43 of 45 expert records with a valid active block. Two Expert A records lacked a `HasSettings=True` block. Nested `SavedSettings/Parameters` content was observed for those records but was not treated as active Develop settings. The corresponding TIFF files existed, illustrating that TIFF availability and active-settings availability are separate checks.
 
 ---
 
@@ -507,22 +562,23 @@ Do not use a color-matching operation that removes the very editing differences 
 
 ## 6. Training design and end-to-end workflow
 
-This section defines the intended learning problem. It describes the target behavior and implementation constraints, while leaving architecture hyperparameters and the final control schema open to experiments.
+This section defines the intended learning problem. It describes the target behavior and implementation constraints, while leaving implementation hyperparameters open to measured experiments.
 
 ### 6.1 What training is supposed to teach the model
 
 Training teaches the network the relationship between:
 
 - the appearance and spatial content of a photograph, represented by \(X_i\);
-- the chosen Develop values, represented by \(P\_{i,e}\); and
-- the corresponding expert result, represented by \(Y\_{i,e}\).
+- the chosen Develop values, represented by \(P_{i,e}\);
+- the selected expert profile, represented by \(E_e\); and
+- the corresponding expert result, represented by \(Y_{i,e}\).
 
-The model is not trained to classify photographs, predict which expert edited them, or predict Develop values from the image. It is trained as a conditional renderer/transformer: given an image and a requested settings vector, produce an edited image resembling the target associated with those settings.
+The model is not trained to classify photographs, predict which expert edited an image, or predict Develop values from the image. It is trained as a conditional renderer/transformer: given an image, a requested seven-value settings vector, and an expert ID, produce an edited image resembling the target associated with that specific record.
 
 For every valid training record:
 
 \[
-\hat{Y}_{i,e} = f_\theta(X*i, P*{i,e})
+\hat{Y}_{i,e} = f_\theta(X_i, P_{i,e}, E_e)
 \]
 
 The model parameters \(\theta\) are learned by comparing \(\hat{Y}_{i,e}\) with the matching target \(Y_{i,e}\).
@@ -534,22 +590,23 @@ The training pipeline must build records in this order:
 1. **Enumerate source images and expert TIFFs.** Read the utility-managed split records and file paths. Use the DNG basename and the expert-specific TIFF path; do not infer paths by fragile string substitutions if the utility already provides them.
 2. **Resolve expert identity in the catalog.** For each source photo, use A–E collection membership to locate the corresponding Lightroom image record.
 3. **Extract the active Develop settings.** Parse the selected XMP settings block containing `HasSettings=True`, preserving the full raw settings and extraction provenance.
-4. **Construct the control vector.** Select the approved fields, apply categorical encoding and missing-value rules, and store the schema version. Do not normalize using validation or test data.
-5. **Render the DNG once.** Apply the fixed rawpy configuration to create \(X_i\). The same rendered \(X_i\) is reused for all expert edits of that source image.
-6. **Load and convert the expert TIFF.** Read its embedded ICC profile and convert it into the same common color representation used for \(X_i\) and the model target.
-7. **Apply the validated geometric mapping.** Align/crop/resize the input and target consistently under the documented pair-preprocessing rule.
-8. **Write or expose a manifest record.** Store the source basename, split, expert, DNG path, TIFF path, catalog image ID, XMP/settings identifier, preprocessing version, and control-schema version.
-9. **Create the training sample.** Return the input image tensor, condition vector, target tensor, and optional identifiers/diagnostic metadata.
+4. **Construct the seven-value control vector.** Extract the approved fields in the exact order in Section 1.4. Validate that each value is numeric and finite. Retain records with missing values in the manifest but mark them ineligible for conditioned training; never fill them with zero without an explicitly justified schema rule.
+5. **Attach expert identity.** Encode the expert label using `EXPERT_TO_ID`; do not infer it from `copyName`.
+6. **Render the DNG once.** Apply the fixed rawpy configuration to create \(X_i\). The same rendered \(X_i\) is reused for all expert examples of that source image.
+7. **Load and convert the expert TIFF.** Read its embedded ICC profile and convert it into the same common color representation used for \(X_i\) and the model target.
+8. **Apply the validated geometric mapping.** Align/crop/resize the input and target consistently under the documented pair-preprocessing rule.
+9. **Write or expose a manifest record.** Store the source basename, split, expert, DNG path, TIFF path, catalog image ID, XMP/settings identifier, raw Develop settings, seven raw preference values, eligibility flags, preprocessing version, and control-schema version.
+10. **Create the training sample.** Return the input image tensor, seven-value condition vector, expert ID, target tensor, and optional mask/identifiers/diagnostic metadata.
 
-Do not regard a record as trainable merely because a DNG and TIFF share a basename. The matching catalog settings record is also required for a preference-conditioned sample.
+Do not regard a record as trainable merely because a DNG and TIFF share a basename. The matching expert settings record and a complete seven-value vector are also required for the initial conditioned model.
 
 ### 6.3 Dataset and split behavior
 
 The full FiveK dataset has five expert renditions per source image. All five records from one source photograph must remain in the same partition:
 
-- if source image \(i\) is in training, all its expert variants are training records;
-- if source image \(i\) is in validation, all its expert variants are validation records;
-- if source image \(i\) is in test, all its expert variants are test records.
+- if source image \(i\) is in training, all its eligible expert variants are training records;
+- if source image \(i\) is in validation, all its eligible expert variants are validation records;
+- if source image \(i\) is in test, all its eligible expert variants are test records.
 
 Never split individual expert renditions independently. Otherwise, the same source photograph could appear in training and test with a different expert target, causing source-image leakage and an overly optimistic evaluation.
 
@@ -562,39 +619,45 @@ The debug/pilot split is for pipeline validation, not credible model evaluation.
 After the preprocessing contract is finalized:
 
 - image input \(X\): floating-point tensor with three color channels, in the documented channel order, color representation, and numeric range;
-- condition \(P\): fixed-length floating-point/categorical-encoded feature vector, using the saved schema and training-fitted normalization;
-- target \(Y\): floating-point tensor with three color channels in the exact same color representation, spatial dimensions, channel order, and numeric range as \(X\).
+- preferences \(P\): fixed-length float32 tensor of shape `[7]`, using the documented order and training-fitted normalization;
+- expert identity \(E\): integer/long ID in `[0, 4]`, using the A–E mapping;
+- target \(Y\): floating-point tensor with three color channels in the exact same color representation, spatial dimensions, channel order, and numeric range as \(X\);
+- validity mask: optional tensor identifying spatial pixels that are valid for the paired reconstruction loss.
 
-The training pipeline must fail loudly or quarantine a sample when it encounters an invalid channel count, incompatible dimensions, invalid profile, missing required settings, NaN/Inf values, or a manifest mismatch. Do not silently skip data-quality problems without recording them.
+The training pipeline must fail loudly or quarantine a sample when it encounters an invalid channel count, incompatible dimensions, invalid profile, missing required settings, NaN/Inf values, invalid expert ID, or a manifest mismatch. Do not silently skip data-quality problems without recording them.
 
 ### 6.5 Initial conditional U-Net concept
 
 The initial architecture is a compact U-Net suitable for the available hardware.
 
-A candidate architecture has these conceptual parts:
+The preferred initial architecture has these conceptual parts:
 
 1. **Image encoder:** extracts visual features from \(X\) at multiple spatial resolutions.
-2. **Condition MLP:** maps \(P\) into a learned embedding.
-3. **Condition injection:** injects the embedding into selected encoder/bottleneck/decoder feature maps. One candidate is FiLM-style modulation:
+2. **Preference encoder:** an MLP maps the seven-value \(P\) vector into a learned embedding.
+3. **Expert embedding:** a learned embedding maps the categorical expert ID \(E\) into a learned representation.
+4. **Condition fusion:** combine the preference embedding and expert embedding into one joint condition representation.
+5. **Condition injection:** inject the joint representation into selected U-Net feature maps. FiLM-style modulation is the preferred first implementation candidate:
 
    \[
-   F' = \gamma(P) \odot F + \beta(P)
+   F' = \gamma(P,E) \odot F + \beta(P,E)
    \]
 
-   where \(F\) is an image feature map and the MLP predicts channel-wise scale and offset values from the condition.
+   where \(F\) is an image feature map and a conditioning network predicts channel-wise scale and offset values from both conditions.
 
-4. **Image decoder:** reconstructs a three-channel edited image \(\hat{Y}\) at the required spatial resolution.
+6. **Image decoder:** reconstructs a three-channel edited image \(\hat{Y}\) at the required spatial resolution.
 
-FiLM is a design candidate, not a mandatory implementation choice. Concatenation, multi-scale modulation, or other simple conditioning mechanisms may be compared if there is a clear experimental reason. Keep the initial model small enough to train on an RTX 4060 with 8 GB VRAM and 32 GB system RAM.
+The first implementation should use the simplest cleanly integrated conditioning mechanism that ensures both inputs affect the network. FiLM-style modulation is preferred, but a simpler concatenation/conditioning design is acceptable if justified by the existing U-Net implementation. Keep the model small enough to test on an RTX 4060 with 8 GB VRAM and 32 GB system RAM.
 
-The model must receive the condition vector during both training and inference. Do not accidentally implement an image-only network and merely store the settings beside the samples.
+The model must receive the image, seven-value preference vector, and expert ID during both training and inference. Merely storing either condition beside the samples does not satisfy the project direction.
+
+Do not add SegFormer, object detection, semantic segmentation, or other context branches to this first conditioned baseline. Those are deferred until the preference- and expert-conditioned U-Net works.
 
 ### 6.6 Initial objective and optimization
 
 Start with a straightforward supervised pixel reconstruction objective, such as mean absolute error (L1):
 
 \[
-\mathcal{L}_{L1} = \frac{1}{N}\sum_{p=1}^{N} |\hat{Y}\_p-Y_p|
+\mathcal{L}_{L1} = \frac{1}{N}\sum_{p=1}^{N} |\hat{Y}_p-Y_p|
 \]
 
 where the sum is over valid output pixels/channels in a batch.
@@ -603,24 +666,30 @@ L1 is an initial baseline, not a claim that pixel loss fully measures photograph
 
 Compute reconstruction loss only over spatially corresponding valid pixels. Do not train across unverified crop offsets. Log training and validation losses separately. Use the validation set for model selection and hyperparameter decisions; reserve the test set for final evaluation.
 
-### 6.7 Image-only baseline and conditioning ablation
+### 6.7 Image-only baseline and conditioning ablations
 
-Train/evaluate an image-only U-Net baseline:
+Retain an image-only U-Net baseline:
 
 \[
-\hat{Y}=g\_\phi(X)
+\hat{Y}=g_\phi(X)
 \]
 
-It receives the same image data and targets but does not receive \(P\). Compare it with the preference-conditioned network under equivalent data splits and a fair training/evaluation setup.
+It receives the same input images and target images but neither the preference vector nor expert ID. Compare it fairly with the intended conditional model:
 
-This comparison asks whether explicit editing controls improve the generated result beyond what the network can learn from image content and the distribution of expert targets alone. If the conditional model does not outperform the image-only baseline on relevant measures or preference-following checks, do not claim that conditioning adds value.
+\[
+\hat{Y}=f_\theta(X,P,E)
+\]
 
-Ablations may compare:
+The primary comparison asks whether explicit Develop controls and expert identity improve output reconstruction and condition responsiveness beyond what the network learns from image content and the distribution of expert targets alone.
 
-- compact versus broader Develop-control vectors;
-- alternative condition-injection locations/mechanisms;
-- image-only versus preference-conditioned models;
-- optionally, different loss formulations.
+Useful staged ablations, when the data and implementation permit, are:
+
+- image-only: \(X\);
+- preference-conditioned: \((X,P)\);
+- expert-conditioned: \((X,E)\);
+- fully conditioned: \((X,P,E)\).
+
+The required first implementation is the fully conditioned model. The staged variants are comparisons, not reasons to delay integrating the three-input model. Use equivalent eligible records, splits, and evaluation conditions wherever possible. Do not claim that conditioning adds value unless the experiments support that conclusion.
 
 Change one major factor at a time where practical so that results remain interpretable.
 
@@ -637,32 +706,31 @@ Hardware context: RTX 4060 with 8 GB VRAM and 32 GB system RAM.
 - Use the same geometric augmentation for the input and target. Do not independently transform them.
 - Do not apply arbitrary color augmentation to the input or target without considering that it changes the relationship to the conditioning vector and expert edit. Color augmentation can invalidate the supervised condition-target relationship.
 - Do not use patches from the same source image across different partitions.
-- Save checkpoints, configuration, control schema, normalization values, dataset-manifest version, and random seeds needed to reproduce an experiment.
+- Save checkpoints, configuration, control schema, normalization values, expert-ID mapping, dataset-manifest version, and random seeds needed to reproduce an experiment.
 
-The first training run should be a small pipeline smoke test on a few validated records, not a claim of model quality. The nine-image pilot can verify that the Dataset, DataLoader, forward pass, loss, and checkpointing work; it cannot establish robust generalization.
+The first conditioned training run should be a small-subset overfitting/pipeline test on a few validated source photographs and their available eligible expert renditions. It must verify the complete forward/loss/backprop path and actual gradient updates in both condition encoders. This is a pipeline and learning-capacity sanity check, not evidence of generalization. Do not start full FiveK training until record-level full-catalog settings and the storage plan are ready.
 
 ### 6.9 Evaluation
 
-Evaluate on held-out source photographs. Report quantitative metrics such as L1/MAE, PSNR, or SSIM when appropriate, but do not treat any one metric as a complete measure of aesthetic quality or preference satisfaction. Include visual comparisons and structured checks that changing \(P\) changes the output in a plausible direction.
+Evaluate on held-out source photographs. Report quantitative metrics such as L1/MAE, PSNR, or SSIM when appropriate, but do not treat any one metric as a complete measure of aesthetic quality or preference satisfaction. Include visual comparisons and structured checks that changing \(P\) or \(E\) changes the output.
 
 At minimum, examine:
 
 1. input rendering \(X\);
 2. target expert TIFF \(Y\);
 3. generated output \(\hat{Y}\);
-4. condition values \(P\);
-5. image-only baseline output;
-6. preference-conditioned output.
+4. seven preference values \(P\);
+5. expert ID \(E\);
+6. image-only baseline output;
+7. fully conditioned output.
 
-When testing preference sensitivity, change one or more control values while holding the input image fixed. Check whether the output responds in a stable and understandable way. Do not assume that every slider will have a monotonic or visually isolated effect unless it has been tested.
+When testing condition sensitivity, hold the input image fixed and change one or more preference values or the expert ID. Check whether the output responds in a stable and understandable way. These checks establish whether the conditioning path is connected and used; they do not, by themselves, prove that the model has learned meaningful or generalizable expert behavior.
 
 The held-out test results must be produced only after the model and settings have been selected using training/validation data.
 
----
-
 ## 7. Inference design and user-facing behavior
 
-Inference is the deployment-time use of the trained model. It is not the same process as training: no expert TIFF or catalog lookup should be required for an ordinary user photograph once the model and its control schema are packaged.
+Inference is the deployment-time use of the trained model. No expert TIFF or catalog lookup should be required for an ordinary user photograph once the model and its control schema are packaged. The user/application must supply both the numerical Develop condition and one supported expert profile ID.
 
 ### 7.1 Inference contract
 
@@ -674,49 +742,57 @@ Input photograph (initially a DNG)
         ▼
 Fixed RAW-to-RGB rendering
         │
-        ├────────────────────────────┐
-        │                            │
-        ▼                            ▼
-RGB image X                 User-selected Develop controls
-                                     │
-                                     ▼
-                            Encode/normalize as P
-                                     │
-        └──────────────┬─────────────┘
-                       ▼
-              Conditional U-Net
-                 fθ(X, P)
-                       │
-                       ▼
-             Generated edited image Ŷ
-                       │
-                       ▼
+        ├───────────────────────────────┐
+        │                               │
+        ▼                               ▼
+RGB image X                    User-selected Develop controls
+                                        │
+                                        ▼
+                               Encode/normalize as P
+        │
+        ├───────────────────────────────┐
+        │                               │
+        ▼                               ▼
+                          User-selected expert profile A–E
+                                        │
+                                        ▼
+                                Encode as expert ID E
+        └───────────────┬───────────────┘
+                        ▼
+              Conditional U-Net fθ(X, P, E)
+                        │
+                        ▼
+              Generated edited image Ŷ
+                        │
+                        ▼
         Output conversion / export / display
 ```
 
-The model takes **both** the rendered image and the numerical preference vector. It returns an edited image. It does not return a text explanation, a predicted expert identity, or a list of suggested sliders.
+The model takes the rendered image, numerical preference vector, and expert ID. It returns an edited image. It does not return a text explanation, a predicted expert identity, or a list of suggested sliders.
 
 ### 7.2 Inference steps
 
-1. **Load a compatible model package.** Load model weights, architecture configuration, control-schema version, feature order, categorical encoders, normalization statistics, color/preprocessing configuration, and expected input range.
+1. **Load a compatible model package.** Load model weights, architecture configuration, control-schema version, feature order, categorical/expert encoders, normalization statistics, color/preprocessing configuration, and expected input range.
 2. **Read the input photograph.** For the initial scope, use the same supported DNG input path as training. A JPEG or other already-rendered RGB image must not be treated as equivalent without a defined conversion path and domain-generalization evaluation.
 3. **Render the input consistently.** Apply the same RAW-to-RGB settings used to create training inputs. A change in camera white balance, gamma, output color space, or rawpy rendering options changes the model input distribution.
-4. **Collect the user's editing controls.** The controls must map to the same semantic fields and units used in the training schema.
-5. **Encode the condition.** Apply the saved feature order, categorical encoding, missing-value rules, and training-fitted normalization. Do not calculate new normalization statistics from the current user's input.
-6. **Check condition validity.** Detect missing required controls, invalid values, and values outside the supported training distribution. Report or handle them using an explicit policy; do not silently reinterpret them.
-7. **Run the conditional model.** Compute \(\hat{Y}=f\_\theta(X,P)\).
-8. **Convert and export the output.** Convert the model output to the intended display/export color space, preserve appropriate bit depth where supported, and write an accurate color profile. Display conversion must not be confused with the model's internal working representation.
+4. **Collect the user's editing controls.** Collect the seven direct numerical Develop values using the exact feature definitions and units in Section 1.4.
+5. **Collect the expert profile.** Select one of the supported expert IDs A–E. The initial application may expose this as an expert/profile selector or use a documented default, but it must always provide an explicit valid ID to the model.
+6. **Encode the conditions.** Apply the saved preference order, missing-value rules, training-fitted normalization, and expert-ID mapping. Do not calculate new normalization statistics from the current user's input.
+7. **Check condition validity.** Detect missing required controls, invalid values, invalid expert IDs, and values outside the supported training distribution. Report or handle them using an explicit policy; do not silently reinterpret them.
+8. **Run the conditional model.** Compute \(\hat{Y}=f_\theta(X,P,E)\).
+9. **Convert and export the output.** Convert the model output to the intended display/export color space, preserve appropriate bit depth where supported, and write an accurate color profile. Display conversion must not be confused with the model's internal working representation.
 
-### 7.3 How user preferences connect to training labels
+### 7.3 How conditions connect to training labels
 
-During training, \(P*{i,e}\) comes from the expert's Lightroom/Camera Raw Develop record. During inference, \(P*{user}\) comes from the user's chosen controls or from a separately defined mapping from a higher-level preference to those controls.
+During training, \(P_{i,e}\) comes from the expert's Lightroom/Camera Raw Develop record and \(E_e\) is the identity of the expert collection containing the matching rendition. During inference, \(P_{user}\) comes from the user's chosen direct controls and \(E_{user}\) is the selected expert profile.
 
-For the model to interpret the two consistently:
+For the model to interpret the conditions consistently:
 
 - The same control must mean the same thing at training and inference.
 - Units and numeric ranges must match.
 - The feature order and missing-value conventions must match.
-- The same categorical encodings and normalization must be used.
+- The same normalization must be used.
+- Expert IDs must use the same A–E mapping; they are categorical labels, not magnitudes.
 - The model must be tested on combinations and ranges representative of the intended user inputs.
 
 The initial implementation should expose direct numerical settings internally. High-level labels such as “warm,” “brighter,” “cinematic,” “soft,” or “vibrant” may later be translated into a numerical Develop vector, but that mapping is not automatically learned from this dataset. It must be designed, documented, and tested separately. Do not pass arbitrary text strings to the U-Net as though they were already valid numerical controls.
@@ -734,27 +810,26 @@ The model is an approximation learned from FiveK examples. It cannot guarantee:
 - an exact reproduction of Lightroom's rendering engine;
 - identical results for arbitrary slider combinations never represented in training;
 - reliable extrapolation far outside the training settings distribution;
-- that a small control vector captures every creative decision in an expert TIFF;
+- that a seven-control vector captures every creative decision in an expert TIFF;
 - that a named style such as “cinematic” has a unique, objectively correct numerical representation;
+- that an expert profile reproduces every decision made by that expert outside the distribution represented in FiveK;
 - that it will generalize equally well to all camera models, file formats, lighting conditions, or image genres.
 
-The initial system should be presented as a learned photo-enhancement model guided by numerical editing preferences—not as a drop-in Lightroom replacement.
-
----
+The initial system should be presented as a learned photo-enhancement model guided by numerical Develop preferences and a selected expert profile—not as a drop-in Lightroom replacement.
 
 ## 8. Core limitations and interpretation of results
 
 ### 8.1 Incomplete conditioning creates ambiguous targets
 
-The expert TIFF may reflect many settings that are not included in the selected model vector. If the model receives only Exposure, Contrast, Temperature, Tint, Highlights, Shadows, Whites, Blacks, Vibrance, and Saturation, but the target also reflects an unrepresented tone curve, HSL adjustment, local mask, crop, or other setting, then the input pair \((X,P)\) does not fully specify the target.
+The expert TIFF may reflect many settings that are not included in the selected seven-value model vector. If the model receives only Exposure, Contrast, Temperature, Tint, Shadows, Vibrance, and Saturation, but the target also reflects an unrepresented tone curve, HSL adjustment, local mask, crop, or other setting, then the input tuple \((X,P,E)\) does not fully specify the target.
 
-The same or very similar \((X,P)\) can be associated with different expert TIFFs because of omitted settings or subjective choices. A model trained with a pixel loss may learn a compromise/average across these targets. This is a data/conditioning limitation, not necessarily an architecture bug.
+Even the same or very similar \((X,P,E)\) may be associated with different-looking outputs because of omitted settings and subjective choices. A model trained with a pixel loss may learn a compromise/average across these targets. This is a data/conditioning limitation, not necessarily an architecture bug.
 
 Mitigations:
 
-- audit which settings vary across expert records;
+- audit which omitted settings vary across expert records;
 - expand the control vector only when fields can be represented and validated reliably;
-- compare compact and broader control schemas;
+- compare compact and broader control schemas only as a later, justified experiment;
 - report ambiguity honestly;
 - do not claim the model can control an adjustment that is not represented in its input.
 
@@ -798,10 +873,10 @@ The photograph itself already contains visual information about its content. Do 
 10. **Use one explicit preprocessing configuration for all samples.** Log options and output properties; version the configuration.
 11. **Keep source-image splits intact.** All five expert renditions for one source must stay in the same train/validation/test partition.
 12. **Do not start full model training before the pilot manifest, paired preprocessing, and settings correspondence are validated.**
-13. **Condition the actual model on the parameter vector.** Merely storing the settings beside an image-only model does not satisfy the project direction.
-14. **Save the control schema with the checkpoint.** A model checkpoint without its feature order, encoders, normalization, and preprocessing configuration is not a complete inference artifact.
+13. **Condition the actual model on both the seven-value parameter vector and expert identity.** Merely storing either condition beside an image-only model does not satisfy the project direction.
+14. **Save the conditioning schema with the checkpoint.** A model checkpoint without its preference feature order, normalization statistics, expert-ID mapping, and preprocessing configuration is not a complete inference artifact.
 15. **Do not claim causal slider effects.** FiveK edits are independently authored examples, not controlled interventions.
-16. **Do not change the project into a chatbot, preset collection, expert-style-only application, or a different dataset/model direction without discussing the change first.** Expert-style conditioning is only a fallback if numeric Lightroom settings cannot be mapped reliably.
+16. **Do not change the project into a chatbot, preset collection, expert-style-only application, or a different dataset/model direction without discussing the change first.** The agreed initial model uses both the seven numeric Develop controls and expert identity A–E; neither condition replaces the other.
 17. **State evidence levels honestly.** Distinguish `verified`, `strongly indicated`, `not yet tested`, and `assumed`. Never promote a diagnostic heuristic into a guarantee.
 18. **Explain new code before asking the user to run it.** The user wants to understand the purpose of each stage, not blindly execute scripts.
 19. **Do not assume the model can process arbitrary input formats.** Keep initial inference to the validated DNG-to-RGB path unless additional formats are explicitly supported and tested.
@@ -811,38 +886,39 @@ The photograph itself already contains visual information about its content. Do 
 
 ## 10. Current status and next priorities
 
-### 10.1 Current evidence status
+### 10.1 Current evidence status (reconciled 2026-11-30)
 
-| Area                      | Current status                                                                                                             |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Project direction         | GO; preference-conditioned image enhancement with FiveK                                                                    |
-| Utility download          | Nine-image `debug` pilot downloaded; includes DNGs and five expert TIFFs per image                                         |
-| Original archive          | Contains the Lightroom catalog; catalog extraction is the remaining reason to access the archive                           |
-| Catalog structure         | 60,000 image/version records, 60,000 XMP records, 5,000 source-file records observed; A–E expert collections identified    |
-| One expert mapping sample | Verified for `a0067-kme_213.dng`; not yet a complete pilot export                                                          |
-| XMP settings extraction   | Selected active `HasSettings=True` blocks inspected for one five-expert sample; all 45 pilot records still need validation |
-| DNG/TIFF filename pairing | Established for the 45 pilot pairs                                                                                         |
-| Geometry                  | Strong SIFT/RANSAC correspondence for all 45 pairs; exact crop mapping still needs validation                              |
-| Color pipeline            | TIFF ICC profiles inspected; final common color space/transfer encoding and rawpy configuration not locked                 |
-| Model architecture        | Conditional U-Net with MLP conditioning is the working proposal; not implemented/validated as a final architecture         |
-| Training                  | Not ready for full training; pilot pipeline gates remain                                                                   |
-| Inference                 | Contract defined here; not implemented/validated                                                                           |
+| Area | Current status |
+|---|---|
+| Project direction | GO; the intended model is a U-Net conditioned on the input image, seven Develop preferences, and expert ID A–E. |
+| Utility download | Nine-image `debug` pilot downloaded; 9 DNGs and 45 expert TIFFs (five experts per image). This is a pipeline-debugging subset, not a generalization dataset. |
+| Original archive/catalog | `fivek.lrcat` was inspected read-only. Do not duplicate the original DNG archive for working data. |
+| Catalog structure | 60,000 Lightroom image/version records, 60,000 XMP records, 5,000 source-file records, and five A–E expert collections of 5,000 members each were observed. |
+| Full-catalog active-settings survey (02B) | 24,204 of 25,000 expected expert renditions had a valid active `HasSettings=True` block (96.816%); 796 did not. A: 4,276 valid; B: 5,000; C: 5,000; D: 4,928; E: 5,000. |
+| Seven-control audit | Exposure, Contrast, Shadows, Vibrance, and Saturation had numeric values in the surveyed active records. Temperature and Tint each had three missing/non-numeric values per expert in the reported audit; Expert A also had one missing Vibrance and one missing Saturation value. Final row-level eligibility and overlap must be computed, not inferred from aggregate counts. |
+| Full record-level settings | **Not ready.** Notebook 02B provides aggregate survey statistics, not the complete per-rendition seven-value manifest joined to all DNG/TIFF paths. Full-catalog extraction/join remains required before full training. |
+| Pilot active settings | 43/45 pilot expert records had a valid active settings block. Two Expert A records lacked `HasSettings=True`; nested `SavedSettings/Parameters` was not promoted to active settings. Their TIFFs existed, so image-pair availability and settings eligibility must remain separate flags. |
+| Expert mapping | Catalog collection membership is the required mapping method. The example `a0067-kme_213.dng` was inspected; the pilot manifest still needs to expose and audit its per-record mapping. Never infer expert identity from `copyName`. |
+| Pilot DNG/TIFF pairing | 45/45 expected pilot image pairs were processed in the latest Notebook 04 run: 9 unique DNG-derived inputs and 45 expert targets. |
+| Pilot geometry/masks | Notebook 04 produced aligned/cropped pairs and validity masks for the pilot. The reported mean valid-pixel ratio was about 99.29% (minimum about 98.93%). Preserve masks and diagnostics; do not describe this as proof of perfect pixel-level registration. |
+| Pilot image storage | The latest 9-image preprocessing output was about 2.70 GiB. A naive full-dataset extrapolation is extremely large (roughly 1.46 TiB); it is an estimate, not a measured full-dataset requirement. Resolve storage strategy before full preprocessing. |
+| Notebook 05 | Image Dataset/DataLoader and source-level grouping exist. Preferences are not yet integrated; current configuration has `USE_PREFERENCES=False` and returns an empty preference tensor. No full training loop is established there. |
+| Notebook 07 | Image-only U-Net small-subset overfit test succeeded on three images (reported L1: 0.290604 initial, 0.007686 after training; copy-input baseline 0.063818). This shows the image-only pipeline can memorize a tiny subset; it does not establish generalization or conditioned behavior. |
+| Conditioned U-Net | Not yet implemented/validated as the working model. It must accept image `[B,3,H,W]`, preferences `[B,7]`, and expert IDs `[B]`, and output `[B,3,H,W]`. |
+| Inference | Contract defined here; not implemented/validated. |
 
 ### 10.2 Immediate next priorities
 
-Work in this order. Do not skip ahead to full training:
+Do not expand the preparation phase or create more exploratory notebooks. The next implementation milestone is the first working preference- and expert-conditioned U-Net. Work in this order:
 
-1. **Catalog access:** Extract `fivek.lrcat` (and any actual catalog companion data if present) from the original archive. Do not unpack the duplicate DNG collection just for this purpose. Keep the archive until extraction is verified.
-2. **Pilot catalog mapping:** Map the nine pilot originals to their A–E Lightroom catalog records using collection membership. Export the mapping and verify each expert association.
-3. **Pilot Develop settings:** Extract and validate the active Develop settings for all 45 expert records. Preserve complete raw dictionaries and create the candidate model-control schema separately.
-4. **Geometry:** Verify crop origin and exact coordinate mapping for representative pairs, then validate the rule across all 45 pairs.
-5. **Color pipeline:** Finalize a fixed RAW-to-RGB and TIFF-to-common-color-space pipeline, including bit depth and transfer encoding.
-6. **Manifest:** Build a manifest of up to 45 complete `(input, preferences, target)` records and report missing/ambiguous matches explicitly.
-7. **DataLoader:** Implement and test the PyTorch Dataset/DataLoader on validated pilot records. Verify paired transformations and tensor shapes/ranges.
-8. **Model smoke test:** Implement the smallest conditional U-Net experiment, including the parameter encoder and actual condition injection. Confirm forward pass, loss computation, backpropagation, and checkpoint save/load.
-9. **Baseline:** Implement the image-only U-Net comparison under the same data conditions.
-10. **Scale data:** Only after the pilot gates pass, download the full required utility splits and extract the corresponding expert settings for the 25,000 expert collection members.
-11. **Train and evaluate:** Train using source-image-level partitions, select with validation data, and report held-out test metrics and preference-sensitivity tests.
-12. **Inference validation:** Verify that a saved model package can process a new supported DNG and a valid user-supplied numerical control vector without access to the Lightroom catalog or expert TIFFs.
+1. **Notebook 03 — targeted manifest integration.** Extend the existing manifest to expose the seven numeric preference columns, expert identity/ID, and separate flags for image-pair availability, valid active settings, seven-value completeness, and conditioned-training eligibility. Preserve every manifest row and all five experts. Missing values must remain visible; do not fill them with zero. Produce per-expert and per-control audit counts. For the nine-image pilot, use record-level sources already available; do not use 02B aggregate statistics as substitutes for individual values.
+2. **Notebook 05 — conditioned Dataset/DataLoader.** Filter only at Dataset construction using `conditioned_training_eligible`. Return input image, normalized seven-value preference tensor, expert ID, target, and mask where applicable. Fit normalization statistics on the training source-image split only, then reuse them for validation/test/inference. Preserve paired crops/masks and source-level split integrity.
+3. **Notebook 07 — conditioned U-Net.** Keep the image-only overfit experiment as a baseline. Add the preference MLP and expert embedding, combine their representations, and inject the condition into the U-Net. Train a small subset containing available eligible renditions from multiple experts. Verify forward pass, finite loss, gradients and parameter updates in both condition paths, and output sensitivity checks for changed preferences and expert IDs.
+4. **Resolve pilot blockers only when they prevent this milestone.** If a pilot record lacks an active settings block or any required numeric preference, keep it in the manifest and exclude only that individual rendition from the conditioned subset. Do not discard Experts A or D wholesale.
+5. **Plan full-data storage before scaling.** The nine-image preprocessing footprint implies that blindly caching every full-resolution processed image/target may be impractical. Evaluate downsampling, patch-based/on-the-fly processing, compressed storage, or other strategies before downloading/preprocessing all 5,000 source images and 25,000 renditions.
+6. **Build the full record-level metadata manifest.** After the conditioned pilot path works, extract/join the per-expert Lightroom records for the full catalog using A–E collection membership, and link each row to the corresponding utility-managed DNG/TIFF files. The 02B aggregate survey is not a substitute for this step.
+7. **Scale training only after the data and storage gates pass.** Use the utility's actual train/validation/test split files, keep all expert variants of each source in one split, train on training data, select with validation data, and reserve test data for final evaluation.
+8. **Validate inference.** Package model weights, preference schema/order, normalization values, expert-ID mapping, and image preprocessing/color configuration. Verify a new supported DNG can be processed using user-provided preferences and an explicit expert profile without access to the catalog or target TIFFs.
 
-The current decision remains **GO on the project direction; continue validating the numeric preference-conditioned data pipeline.** If the image pairs are valid but numeric settings cannot be reliably mapped to their TIFFs, explicitly reassess a fallback such as expert/style conditioning rather than silently changing the project's meaning.
+The current decision remains **GO**. The next concrete deliverable is not another audit notebook: it is a small working model that accepts `(image, seven Develop values, expert ID)` and predicts the corresponding expert-edited image. The nine-image pilot can validate this integration, but it cannot establish generalization.
+
