@@ -5,6 +5,7 @@ from .unet import (
     FiLM,
     ConditionedUNet,
     ExpertConditionedUNet,
+    ExpertSemanticConditionedUNet,
     ImageOnlyUNet,
     SemanticConditionedUNet,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "DoubleConv",
     "ConditionedUNet",
     "ExpertConditionedUNet",
+    "ExpertSemanticConditionedUNet",
     "ImageOnlyUNet",
     "SemanticConditionedUNet",
 ]

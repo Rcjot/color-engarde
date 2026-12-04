@@ -129,32 +129,34 @@ class ConditionedUNet(nn.Module):
         return torch.sigmoid(self.output_conv(d1))
 
 
-class SemanticConditionedUNet(ConditionedUNet):
-    architecture_name = "semantic_conditioned_unet"
+class SegFormerPriorMixin(nn.Module):
+    """Frozen ADE20k SegFormer prior fused into the first encoder stage.
 
-    """Conditioned U-Net with a frozen SegFormer class-probability prior.
+    Shared by :class:`SemanticConditionedUNet` (X, P, E) and
+    :class:`ExpertSemanticConditionedUNet` (X, E). Both build the identical branch
+    (same module names, same buffers, same preprocessing), so their checkpoints carry
+    the same ``semantic_*`` keys and the only difference between the two models is how
+    the conditions reach the U-Net.
 
-    The frozen semantic branch is evaluated on a bilinearly resized copy of the
-    input crop. Its class probabilities are projected to ``base_channels`` and
-    fused with the first U-Net encoder stage; the FiLM path and everything
-    downstream are unchanged from :class:`ConditionedUNet`.
+    The branch runs at ``semantic_input_size`` on a bilinearly resized copy of the
+    input, normalised with ImageNet statistics, and its class probabilities are
+    projected to ``base_channels`` and fused with the encoder-1 features.
     """
 
-    def __init__(
+    semantic_model: SegformerForSemanticSegmentation
+    semantic_projection: nn.Sequential
+    semantic_fusion: nn.Sequential
+    semantic_mean: torch.Tensor
+    semantic_std: torch.Tensor
+    semantic_input_size: int
+    semantic_model_name: str
+
+    def _build_semantic_branch(
         self,
-        base_channels: int = 16,
-        preference_dim: int = 7,
-        expert_count: int = 5,
-        condition_dim: int = 64,
-        segformer_model_name: str = DEFAULT_SEGFORMER_MODEL_NAME,
-        semantic_input_size: int = DEFAULT_SEMANTIC_INPUT_SIZE,
+        segformer_model_name: str,
+        base_channels: int,
+        semantic_input_size: int,
     ) -> None:
-        super().__init__(
-            base_channels=base_channels,
-            preference_dim=preference_dim,
-            expert_count=expert_count,
-            condition_dim=condition_dim,
-        )
         self.semantic_model_name = segformer_model_name
         self.semantic_input_size = int(semantic_input_size)
 
@@ -162,8 +164,8 @@ class SemanticConditionedUNet(ConditionedUNet):
         self.semantic_model.requires_grad_(False)
         self.semantic_model.eval()
 
-        b = self.base_channels
-        num_labels = int(self.semantic_model.config.num_labels)
+        b = int(base_channels)
+        num_labels = int(self.semantic_model.config.num_labels or 0)
 
         # ImageNet statistics used by SegFormer's pretrained weights.
         self.register_buffer(
@@ -186,7 +188,7 @@ class SemanticConditionedUNet(ConditionedUNet):
             nn.ReLU(inplace=True),
         )
 
-    def train(self, mode: bool = True) -> "SemanticConditionedUNet":
+    def train(self, mode: bool = True):
         super().train(mode)
         # Segmentation priors must stay frozen in inference mode even when the
         # surrounding U-Net is training (dropout in the decode head).
@@ -212,15 +214,48 @@ class SemanticConditionedUNet(ConditionedUNet):
             align_corners=False,
         )
 
-    def _encode_first_stage(self, image: torch.Tensor) -> torch.Tensor:
-        fused = torch.cat(
-            [
-                self.enc1(image),
-                self.semantic_projection(self.get_semantic_features(image)),
-            ],
-            dim=1,
+    def _fuse_first_stage(
+        self,
+        conv_features: torch.Tensor,
+        semantic_source: torch.Tensor,
+    ) -> torch.Tensor:
+        """Fuse encoder-1 features with the projected prior computed from ``semantic_source``."""
+        semantic = self.semantic_projection(self.get_semantic_features(semantic_source))
+        return self.semantic_fusion(torch.cat([conv_features, semantic], dim=1))
+
+
+class SemanticConditionedUNet(SegFormerPriorMixin, ConditionedUNet):
+    architecture_name = "semantic_conditioned_unet"
+
+    """Conditioned U-Net with a frozen SegFormer class-probability prior.
+
+    The frozen semantic branch is evaluated on a bilinearly resized copy of the
+    input crop. Its class probabilities are projected to ``base_channels`` and
+    fused with the first U-Net encoder stage; the FiLM path and everything
+    downstream are unchanged from :class:`ConditionedUNet`.
+    """
+
+    def __init__(
+        self,
+        base_channels: int = 16,
+        preference_dim: int = 7,
+        expert_count: int = 5,
+        condition_dim: int = 64,
+        segformer_model_name: str = DEFAULT_SEGFORMER_MODEL_NAME,
+        semantic_input_size: int = DEFAULT_SEMANTIC_INPUT_SIZE,
+    ) -> None:
+        super().__init__(
+            base_channels=base_channels,
+            preference_dim=preference_dim,
+            expert_count=expert_count,
+            condition_dim=condition_dim,
         )
-        return self.semantic_fusion(fused)
+        self._build_semantic_branch(
+            segformer_model_name, base_channels, semantic_input_size
+        )
+
+    def _encode_first_stage(self, image: torch.Tensor) -> torch.Tensor:
+        return self._fuse_first_stage(self.enc1(image), image)
 
 
 class ImageOnlyUNet(nn.Module):
@@ -341,11 +376,15 @@ class ExpertConditionedUNet(nn.Module):
         bias = self.expert_bias(embedding)
         return gain[:, :, None, None], bias[:, :, None, None]
 
-    def forward(self, image: torch.Tensor, expert_ids: torch.Tensor) -> torch.Tensor:
+    def _expert_input(self, image: torch.Tensor, expert_ids: torch.Tensor) -> torch.Tensor:
+        """Apply the expert affine transform to the input image."""
         gain, bias = self.expert_transform(expert_ids)
-        image = image * gain + bias
+        return image * gain + bias
 
-        e1 = self.enc1(image)
+    def _encode_first_stage(self, image: torch.Tensor) -> torch.Tensor:
+        return self.enc1(image)
+
+    def _decode(self, e1: torch.Tensor) -> torch.Tensor:
         e2 = self.enc2(self.pool(e1))
         e3 = self.enc3(self.pool(e2))
         e4 = self.enc4(self.pool(e3))
@@ -356,3 +395,53 @@ class ExpertConditionedUNet(nn.Module):
         d2 = self.dec2(torch.cat([self.up2(d3), e2], dim=1))
         d1 = self.dec1(torch.cat([self.up1(d2), e1], dim=1))
         return torch.sigmoid(self.output_conv(d1))
+
+    def forward(self, image: torch.Tensor, expert_ids: torch.Tensor) -> torch.Tensor:
+        return self._decode(self._encode_first_stage(self._expert_input(image, expert_ids)))
+
+
+class ExpertSemanticConditionedUNet(SegFormerPriorMixin, ExpertConditionedUNet):
+    """M6: expert-conditioned semantic U-Net ``f(X, E)``.
+
+    The semantic branch, ADE20k preprocessing and encoder-1 fusion are the ones from
+    :class:`SemanticConditionedUNet` (M4), shared through :class:`SegFormerPriorMixin`.
+    Conditioning is the expert-only mechanism from :class:`ExpertConditionedUNet` (M1):
+    a learned embedding per expert selects a global affine transform of the image that
+    feeds the convolutional encoder. There is **no** preference vector, preference
+    encoder, or FiLM pathway.
+
+    What this isolates: M1 -> M6 changes exactly one thing, the presence of the frozen
+    SegFormer prior in encoder stage 1. Everything else (backbone, expert conditioning,
+    schedule, data) is identical, so a difference between the two runs is attributable
+    to the semantic branch.
+
+    The frozen branch always sees the **untransformed** image, exactly as in M4: the
+    expert gain/bias is a trainable input transform, and feeding it to a frozen network
+    trained on natural-image statistics would degrade the prior for no benefit.
+    """
+
+    architecture_name = "expert_semantic_conditioned_unet"
+    accepts_conditions = True
+    conditioning_inputs = ("image", "expert_ids")
+
+    def __init__(
+        self,
+        base_channels: int = 16,
+        expert_count: int = 5,
+        expert_embedding_dim: int = 32,
+        segformer_model_name: str = DEFAULT_SEGFORMER_MODEL_NAME,
+        semantic_input_size: int = DEFAULT_SEMANTIC_INPUT_SIZE,
+    ) -> None:
+        super().__init__(
+            base_channels=base_channels,
+            expert_count=expert_count,
+            expert_embedding_dim=expert_embedding_dim,
+        )
+        self._build_semantic_branch(
+            segformer_model_name, base_channels, semantic_input_size
+        )
+
+    def forward(self, image: torch.Tensor, expert_ids: torch.Tensor) -> torch.Tensor:
+        conditioned = self._expert_input(image, expert_ids)
+        e1 = self._fuse_first_stage(self.enc1(conditioned), image)
+        return self._decode(e1)

@@ -10,6 +10,7 @@ import torch.nn as nn
 from .unet import (
     ConditionedUNet,
     ExpertConditionedUNet,
+    ExpertSemanticConditionedUNet,
     ImageOnlyUNet,
     SemanticConditionedUNet,
 )
@@ -18,6 +19,7 @@ MODEL_REGISTRY: dict[str, Type[nn.Module]] = {
     "conditioned_unet_film": ConditionedUNet,
     "image_only_unet": ImageOnlyUNet,
     "expert_conditioned_unet": ExpertConditionedUNet,
+    "expert_semantic_conditioned_unet": ExpertSemanticConditionedUNet,
     "semantic_conditioned_unet": SemanticConditionedUNet,
 }
 

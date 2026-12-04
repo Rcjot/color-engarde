@@ -60,6 +60,7 @@ class TrainingConfig:
     architecture: Literal[
         "conditioned_unet_film",
         "expert_conditioned_unet",
+        "expert_semantic_conditioned_unet",
         "image_only_unet",
         "semantic_conditioned_unet",
     ] = "conditioned_unet_film"

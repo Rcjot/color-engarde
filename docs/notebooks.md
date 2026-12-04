@@ -31,6 +31,7 @@ Two things to keep in mind while reading this document:
 | 08 | fully migrated: data, normalization, model, trainer, evaluation, packaging |
 | 07.5 | package-backed: same cells as 08 plus the `run_model` dispatch for the unconditional model |
 | 07.6 | same driver with `expert_conditioned_unet`; three-way comparison against the 07.5 and 08 checkpoints |
+| 08.1 | same driver with `expert_semantic_conditioned_unet`; paired M1 → M6 comparison, M4 as context |
 | 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`) |
 | 09 | package model class and package save/load, but its own inline epoch loop and hard-coded hyperparameters |
 
@@ -340,6 +341,42 @@ The notebook was executed end-to-end at smoke scale (2 epochs, 4 batches/epoch, 
 
 **Status:** implemented and smoke-verified; **no full training run yet**, so there is no result to report. Target run: `colorengarde-train --config conf/train_expert_only.yaml` equivalent through the notebook, then compare `experiment_summary.json` against 07.5 and 08.
 
+## Notebook 08.1 — Expert-only semantic: (X, E) + SegFormer (M6)
+
+**File:** `08.1_expert_semantic_conditioned_training.ipynb`
+**Config:** `conf/train_expert_semantic.yaml` (`architecture: expert_semantic_conditioned_unet`)
+
+**Purpose:** the semantic counterpart of the expert-only baseline. M6 takes `(X, E)`, keeps M1's expert conditioning unchanged, and adds M4's frozen ADE20k SegFormer prior fused into encoder stage 1. The one difference from M1 is the semantic branch, so the paired M1 → M6 comparison measures what scene structure adds to an expert-conditioned model without preferences.
+
+| Model | Inputs | Prior | Notebook |
+| --- | --- | --- | --- |
+| M0 | `X` | no | 07.5 |
+| M1 | `X, E` | no | 07.6 |
+| **M6** | **`X, E`** | **yes** | **08.1** |
+| M3 | `X, P, E` | no | 08 |
+| M4 | `X, P, E` | yes | 09 |
+
+### Implementation
+
+`colorengarde.models.unet.ExpertSemanticConditionedUNet` (registry key `expert_semantic_conditioned_unet`):
+
+- `ExpertConditionedUNet` backbone and expert path: `nn.Embedding(5, 32)` → `32 → 3` gain/bias → `x * (1 + gain(E)) + bias(E)`, identity at init. No preference encoder, no FiLM.
+- `SegFormerPriorMixin`, extracted from M4 so both models share **one** implementation of the frozen `nvidia/segformer-b0-finetuned-ade-512-512` branch, the 512-px bilinear resize, the ImageNet normalisation and the `1×1 → GroupNorm → ReLU` projection/fusion. M4 was refactored onto the mixin and verified bit-identical against a pre-refactor reference output (md5 match), so the extraction changed no behaviour.
+- Fusion happens at **encoder stage 1 only**: `e1 = fuse(enc1(conditioned), project(segformer(raw_image)))`. The frozen branch always sees the untransformed image, as in M4.
+- Trainable parameters: **1,945,961** — +2,992 over M1 and 98,170 below M4. The real cost is compute: epoch time roughly doubles (measured 33–35 s/epoch vs ~17 s for M1 at the same batch cap).
+
+### Interfaces
+
+- `conditioning_inputs = ("image", "expert_ids")`; `run_model` drops preferences, so the “slider move is a no-op” property is structural.
+- Package: `architecture_name: expert_semantic_conditioned_unet`, `conditioning: expert_only_semantic`, plus `segformer_model_name`, `semantic_input_size`, `expert_count`, `expert_embedding_dim`. The loader adds the SegFormer keys for any architecture name containing `semantic`.
+- Gradio: `--expert-semantic-checkpoint` → **"Expert-only semantic"** (sliders disabled, five expert renditions, the prior is part of the model).
+
+### Verification so far
+
+Executed end-to-end at smoke scale (2 epochs, 4 batches/epoch, scratch output dir): split check against Notebook 07.6 passes, model builds with a frozen prior, trains through `FiveKTrainer`, test scoring and the M1/M4 three-way comparison run, package round-trips through `ColorGrader` with expert switching live and preferences inert. Unit tests cover the contract, the frozen branch, the encoder-1-only fusion (equal to a hand-built fusion path), equivalence of the expert transform with M1's, the parameter budget, M4 remaining unchanged, package round-trip, trainer integration, and the UI label.
+
+**Status:** implemented and smoke-verified; **no full training run yet**, so there is no M1 → M6 result to report.
+
 ## Notebook 08 — Conditioned Full Training, Selection, and Held-out Evaluation
 
 **File:** `08_conditioned_full_training_and_evaluation.ipynb`
@@ -446,6 +483,7 @@ Added after the notebooks were first written; new experiments should use it inst
 | 9 | Notebook 07 | U-Net smoke / overfit checks | Completed |
 | 10 | Notebook 07.5 | Image-only baseline (ablation) | **Completed on subset** (test L1 0.1128 vs 0.0844 conditioned) |
 | 10b | Notebook 07.6 | Expert-only baseline (X, E) | Implemented + smoke-verified; full run pending |
+| 10c | Notebook 08.1 | Expert-only semantic M6 (X, E + SegFormer) | Implemented + smoke-verified; full run pending |
 | 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0844) |
 | 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Completed |
 | 13 | Notebook 09 | Semantic-conditioned variant | Completed on subset; worse than 08 |

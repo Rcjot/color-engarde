@@ -43,6 +43,20 @@ EXPERT_ONLY_RESULT_NOTE = (
     "preferences are not model inputs, so they had no effect."
 )
 
+# Same (X, E) contract as the expert-only baseline, plus the frozen SegFormer prior
+# fused into encoder stage 1 (M6). The sliders stay disabled, the five expert
+# renditions stay available.
+EXPERT_SEMANTIC_LABEL = "Expert-only semantic"
+EXPERT_SEMANTIC_SLIDER_NOTE = (
+    "**Develop preferences are disabled for the expert-only semantic model.** It "
+    "combines the photograph, the expert profile and a frozen ADE20K segmentation "
+    "prior; the sliders cannot change the output, but switching expert does."
+)
+EXPERT_SEMANTIC_RESULT_NOTE = (
+    "Generated one rendition per expert with the expert-only semantic model. The "
+    "Develop preferences are not model inputs, so they had no effect."
+)
+
 # Longest side of the images embedded for the comparison viewer. Keeps the page
 # payload reasonable for very large photographs while still allowing deep zoom.
 _LIGHTBOX_MAX_SIDE = 2048
@@ -222,6 +236,12 @@ def _is_conditional(predictor) -> bool:
     return _uses_preferences(predictor)
 
 
+def _is_semantic(predictor) -> bool:
+    """True when the package fuses a SegFormer prior (M4, M6)."""
+    package = getattr(predictor, "package", {}) or {}
+    return "semantic" in str(package.get("architecture_name", ""))
+
+
 def color_grade_all_experts(image, preferences, predictor=None):
     """Generate one rendition for every supported expert profile.
 
@@ -257,7 +277,9 @@ def color_grade_all_experts(image, preferences, predictor=None):
         gallery.append((output, f"Expert {expert}"))
 
     if not _uses_preferences(predictor):
-        return gallery, EXPERT_ONLY_RESULT_NOTE
+        return gallery, (
+            EXPERT_SEMANTIC_RESULT_NOTE if _is_semantic(predictor) else EXPERT_ONLY_RESULT_NOTE
+        )
     return gallery, "Generated all five expert renditions. Click one to compare with the original."
 
 
@@ -269,15 +291,18 @@ def build_ui(
     semantic_checkpoint_path: str | Path | None = None,
     image_only_checkpoint_path: str | Path | None = None,
     expert_only_checkpoint_path: str | Path | None = None,
+    expert_semantic_checkpoint_path: str | Path | None = None,
 ):
     """Build the Gradio interface.
 
-    Any of the four checkpoints may be omitted. The variants are labelled and
+    Any of the five checkpoints may be omitted. The variants are labelled and
     driven by what their model consumes:
 
     - ``image_only_checkpoint_path`` — (X): sliders disabled, one rendition.
     - ``expert_only_checkpoint_path`` — (X, E): sliders disabled, five renditions
       (switching expert changes the output).
+    - ``expert_semantic_checkpoint_path`` — (X, E) + SegFormer prior: same as above,
+      labelled "Expert-only semantic".
     - ``checkpoint_path`` / ``semantic_checkpoint_path`` — (X, P, E): everything live.
     """
     try:
@@ -305,8 +330,9 @@ def build_ui(
             return
         # Never advertise a package under a label its model does not honour.
         inputs = _conditioning_inputs(predictor)
+        architecture = str(predictor.package.get("architecture_name", ""))
         if "expert_ids" in inputs and "preferences" not in inputs:
-            resolved = EXPERT_ONLY_LABEL
+            resolved = EXPERT_SEMANTIC_LABEL if "semantic" in architecture else EXPERT_ONLY_LABEL
         elif "preferences" not in inputs:
             resolved = IMAGE_ONLY_LABEL
         else:
@@ -318,6 +344,7 @@ def build_ui(
     add_model("Semantic", semantic_checkpoint_path)
     add_model(IMAGE_ONLY_LABEL, image_only_checkpoint_path)
     add_model(EXPERT_ONLY_LABEL, expert_only_checkpoint_path)
+    add_model(EXPERT_SEMANTIC_LABEL, expert_semantic_checkpoint_path)
 
     if model_options:
         default_model = "Standard" if "Standard" in model_options else next(iter(model_options))
@@ -354,7 +381,7 @@ def build_ui(
         if uses_preferences:
             note = ""
         elif uses_expert:
-            note = EXPERT_ONLY_SLIDER_NOTE
+            note = EXPERT_SEMANTIC_SLIDER_NOTE if _is_semantic(predictor) else EXPERT_ONLY_SLIDER_NOTE
         else:
             note = IMAGE_ONLY_SLIDER_NOTE
 
@@ -760,6 +787,13 @@ def main():
             "input: selecting it disables the sliders but keeps the five expert renditions."
         ),
     )
+    parser.add_argument(
+        "--expert-semantic-checkpoint",
+        help=(
+            "Expert-only semantic package (Notebook 08.1, M6: X + E + frozen SegFormer "
+            "prior). Same controls as --expert-only-checkpoint, labelled 'Expert-only semantic'."
+        ),
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
@@ -768,10 +802,11 @@ def main():
         or args.semantic_checkpoint
         or args.image_only_checkpoint
         or args.expert_only_checkpoint
+        or args.expert_semantic_checkpoint
     ):
         parser.error(
             "provide at least one of --checkpoint, --semantic-checkpoint, "
-            "--image-only-checkpoint, --expert-only-checkpoint"
+            "--image-only-checkpoint, --expert-only-checkpoint, --expert-semantic-checkpoint"
         )
     # Gradio 6 applies presentation (theme/css/head) at launch time, not on Blocks.
     build_ui(
@@ -779,6 +814,7 @@ def main():
         args.semantic_checkpoint,
         args.image_only_checkpoint,
         args.expert_only_checkpoint,
+        args.expert_semantic_checkpoint,
     ).launch(
         server_name=args.host,
         server_port=args.port,

@@ -42,8 +42,12 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
     architecture = str(payload["architecture_name"])
     model_class = get_model_class(architecture)
     kwargs = dict(base_channels=int(payload["base_channels"]))
-    if architecture == "expert_conditioned_unet":
-        # Expert-only model: no preference encoder and no FiLM condition width.
+    expert_only = architecture in {
+        "expert_conditioned_unet",
+        "expert_semantic_conditioned_unet",
+    }
+    if expert_only:
+        # Expert-only models: no preference encoder and no FiLM condition width.
         kwargs.update(
             expert_count=int(payload.get("expert_count", len(EXPERT_TO_ID))),
             expert_embedding_dim=int(payload.get("expert_embedding_dim", 32)),
@@ -54,7 +58,7 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
             expert_count=int(payload.get("expert_count", 5)),
             condition_dim=int(payload.get("condition_dim", 64)),
         )
-    if architecture == "semantic_conditioned_unet":
+    if "semantic" in architecture:
         if "segformer_model_name" not in payload:
             raise ValueError(
                 "Semantic model package missing required key: 'segformer_model_name'"

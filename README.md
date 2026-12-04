@@ -353,12 +353,14 @@ colorengarde-ui `
   --image-only-checkpoint outputs/checkpoints/best_image_only_model.pt
 ```
 
-To add the expert-only baseline (Notebook 07.6, X + E) as well:
+To add the expert-only baselines as well (Notebook 07.6 plain, Notebook 08.1 with the
+frozen SegFormer prior):
 
 ```powershell
 colorengarde-ui `
   --checkpoint outputs/checkpoints/best_model_package.pt `
-  --expert-only-checkpoint outputs/checkpoints/best_expert_only_model.pt
+  --expert-only-checkpoint outputs/checkpoints/best_expert_only_model.pt `
+  --expert-semantic-checkpoint outputs/checkpoints/best_expert_semantic_model.pt
 ```
 
 Or through Python:
@@ -368,9 +370,9 @@ python -m colorengarde.ui.gradio_app --checkpoint outputs/best_checkpoint.pt --s
 ```
 
 At least one checkpoint must be supplied. A package whose `architecture_name` is
-`image_only_unet` is always labelled **Image-only baseline**, and one whose `architecture_name` is
-`expert_conditioned_unet` is labelled **Expert-only baseline**, even when they are passed via
-`--checkpoint`.
+A package is always labelled by what its model consumes: `image_only_unet` → **Image-only baseline**,
+`expert_conditioned_unet` → **Expert-only baseline**, `expert_semantic_conditioned_unet` →
+**Expert-only semantic**, even when passed via `--checkpoint`.
 
 The UI accepts:
 
@@ -396,7 +398,8 @@ Selecting the **image-only baseline** changes the interface deliberately: that m
 no preference or expert inputs, so the Develop sliders are disabled, the button becomes
 "Generate rendition", and one image is produced instead of five. Selecting the
 **expert-only baseline** disables the sliders too, but keeps all five expert renditions,
-because the expert id is a real input there. The comparison viewer
+because the expert id is a real input there. The **expert-only semantic** package behaves
+the same way and additionally runs the frozen SegFormer prior. The comparison viewer
 then shows that single rendition with the A–E chips hidden and a matching tag, and the
 status line states that those controls had no effect. The sliders re-enable as soon as a
 conditioned model is selected again.
