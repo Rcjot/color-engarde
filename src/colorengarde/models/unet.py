@@ -51,6 +51,9 @@ class FiLM(nn.Module):
 
 
 class ConditionedUNet(nn.Module):
+    architecture_name = "conditioned_unet_film"
+    accepts_conditions = True
+
     def __init__(
         self,
         base_channels: int = 16,
@@ -126,6 +129,8 @@ class ConditionedUNet(nn.Module):
 
 
 class SemanticConditionedUNet(ConditionedUNet):
+    architecture_name = "semantic_conditioned_unet"
+
     """Conditioned U-Net with a frozen SegFormer class-probability prior.
 
     The frozen semantic branch is evaluated on a bilinearly resized copy of the
@@ -215,3 +220,45 @@ class SemanticConditionedUNet(ConditionedUNet):
             dim=1,
         )
         return self.semantic_fusion(fused)
+
+
+class ImageOnlyUNet(nn.Module):
+    """Plain U-Net for the image-only conditioning ablation."""
+
+    architecture_name = "image_only_unet"
+    accepts_conditions = False
+
+    def __init__(self, base_channels: int = 16) -> None:
+        super().__init__()
+        b = int(base_channels)
+        self.base_channels = b
+
+        self.enc1 = DoubleConv(3, b)
+        self.enc2 = DoubleConv(b, b * 2)
+        self.enc3 = DoubleConv(b * 2, b * 4)
+        self.enc4 = DoubleConv(b * 4, b * 8)
+        self.pool = nn.MaxPool2d(2)
+        self.bottleneck = DoubleConv(b * 8, b * 16)
+
+        self.up4 = nn.ConvTranspose2d(b * 16, b * 8, 2, 2)
+        self.dec4 = DoubleConv(b * 16, b * 8)
+        self.up3 = nn.ConvTranspose2d(b * 8, b * 4, 2, 2)
+        self.dec3 = DoubleConv(b * 8, b * 4)
+        self.up2 = nn.ConvTranspose2d(b * 4, b * 2, 2, 2)
+        self.dec2 = DoubleConv(b * 4, b * 2)
+        self.up1 = nn.ConvTranspose2d(b * 2, b, 2, 2)
+        self.dec1 = DoubleConv(b * 2, b)
+        self.output_conv = nn.Conv2d(b, 3, 1)
+
+    def forward(self, image: torch.Tensor) -> torch.Tensor:
+        e1 = self.enc1(image)
+        e2 = self.enc2(self.pool(e1))
+        e3 = self.enc3(self.pool(e2))
+        e4 = self.enc4(self.pool(e3))
+        bottleneck = self.bottleneck(self.pool(e4))
+
+        d4 = self.dec4(torch.cat([self.up4(bottleneck), e4], dim=1))
+        d3 = self.dec3(torch.cat([self.up3(d4), e3], dim=1))
+        d2 = self.dec2(torch.cat([self.up2(d3), e2], dim=1))
+        d1 = self.dec1(torch.cat([self.up1(d2), e1], dim=1))
+        return torch.sigmoid(self.output_conv(d1))

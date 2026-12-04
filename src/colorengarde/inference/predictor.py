@@ -60,7 +60,14 @@ class ColorGrader:
 
         with torch.inference_mode():
             with torch.autocast("cuda", enabled=self.device.type == "cuda"):
-                prediction = self.model(tensor.to(self.device), preference_tensor, expert_tensor)
+                from ..models.registry import run_model
+
+                prediction = run_model(
+                    self.model,
+                    tensor.to(self.device),
+                    preference_tensor,
+                    expert_tensor,
+                )
         height, width = original_size
         rgb = prediction[0].detach().float().cpu().permute(1, 2, 0).numpy()
         rgb = np.clip(rgb[:height, :width] * 255.0, 0, 255).round().astype(np.uint8)

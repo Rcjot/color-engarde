@@ -354,7 +354,9 @@ class FiveKTrainer:
             with torch.autocast(
                 "cuda", enabled=self.config.use_amp and self.device.type == "cuda"
             ):
-                prediction = self.model(image, preferences, expert_ids)
+                from ..models.registry import run_model
+
+                prediction = run_model(self.model, image, preferences, expert_ids)
                 loss = masked_l1_loss(prediction, target, mask)
             scaler.scale(loss).backward()
             scaler.unscale_(self.optimizer)
@@ -386,7 +388,9 @@ class FiveKTrainer:
                 with torch.autocast(
                     "cuda", enabled=self.config.use_amp and self.device.type == "cuda"
                 ):
-                    prediction = self.model(image, preferences, expert_ids)
+                    from ..models.registry import run_model
+
+                    prediction = run_model(self.model, image, preferences, expert_ids)
                 l1, psnr = batch_metrics(prediction, target, mask)
                 weight = len(batch["input"])
                 l1_total += l1 * weight
@@ -414,7 +418,9 @@ class FiveKTrainer:
         payload = {
             "model_state_dict": self.model.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
-            "architecture_name": "conditioned_unet_film",
+            "architecture_name": getattr(
+                self.model, "architecture_name", self.config.architecture
+            ),
             "base_channels": int(
                 getattr(self.model, "base_channels", self.config.base_channels)
             ),

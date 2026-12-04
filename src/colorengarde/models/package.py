@@ -40,12 +40,13 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
         raise ValueError(f"Incompatible model package; missing keys: {sorted(missing)}")
     architecture = str(payload["architecture_name"])
     model_class = get_model_class(architecture)
-    kwargs = dict(
-        base_channels=int(payload["base_channels"]),
-        preference_dim=int(payload.get("preference_dim", 7)),
-        expert_count=int(payload.get("expert_count", 5)),
-        condition_dim=int(payload.get("condition_dim", 64)),
-    )
+    kwargs = dict(base_channels=int(payload["base_channels"]))
+    if architecture != "image_only_unet":
+        kwargs.update(
+            preference_dim=int(payload.get("preference_dim", 7)),
+            expert_count=int(payload.get("expert_count", 5)),
+            condition_dim=int(payload.get("condition_dim", 64)),
+        )
     if architecture == "semantic_conditioned_unet":
         if "segformer_model_name" not in payload:
             raise ValueError(
