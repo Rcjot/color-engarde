@@ -6,10 +6,11 @@ from typing import Type
 
 import torch.nn as nn
 
-from .unet import ConditionedUNet
+from .unet import ConditionedUNet, SemanticConditionedUNet
 
 MODEL_REGISTRY: dict[str, Type[nn.Module]] = {
     "conditioned_unet_film": ConditionedUNet,
+    "semantic_conditioned_unet": SemanticConditionedUNet,
 }
 
 

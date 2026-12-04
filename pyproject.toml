@@ -20,6 +20,8 @@ dependencies = [
     "tqdm>=4.66",
     "matplotlib>=3.7",
     "pydantic>=2.0",
+    "torch>=2.1",
+    "transformers>=4.40",
 ]
 
 [project.optional-dependencies]

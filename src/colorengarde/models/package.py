@@ -40,12 +40,21 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
         raise ValueError(f"Incompatible model package; missing keys: {sorted(missing)}")
     architecture = str(payload["architecture_name"])
     model_class = get_model_class(architecture)
-    model = model_class(
+    kwargs = dict(
         base_channels=int(payload["base_channels"]),
         preference_dim=int(payload.get("preference_dim", 7)),
         expert_count=int(payload.get("expert_count", 5)),
         condition_dim=int(payload.get("condition_dim", 64)),
     )
+    if architecture == "semantic_conditioned_unet":
+        if "segformer_model_name" not in payload:
+            raise ValueError(
+                "Semantic model package missing required key: 'segformer_model_name'"
+            )
+        kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
+        if "semantic_input_size" in payload:
+            kwargs["semantic_input_size"] = int(payload["semantic_input_size"])
+    model = model_class(**kwargs)
     model.load_state_dict(payload["model_state_dict"])
     model.to(device)
     model.eval()

@@ -1,5 +1,5 @@
 """Image enhancement model definitions."""
 
-from .unet import FiLM, DoubleConv, ConditionedUNet
+from .unet import DoubleConv, FiLM, ConditionedUNet, SemanticConditionedUNet
 
-__all__ = ["FiLM", "DoubleConv", "ConditionedUNet"]
+__all__ = ["FiLM", "DoubleConv", "ConditionedUNet", "SemanticConditionedUNet"]
