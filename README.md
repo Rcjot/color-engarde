@@ -353,6 +353,14 @@ colorengarde-ui `
   --image-only-checkpoint outputs/checkpoints/best_image_only_model.pt
 ```
 
+To add the expert-only baseline (Notebook 07.6, X + E) as well:
+
+```powershell
+colorengarde-ui `
+  --checkpoint outputs/checkpoints/best_model_package.pt `
+  --expert-only-checkpoint outputs/checkpoints/best_expert_only_model.pt
+```
+
 Or through Python:
 
 ```powershell
@@ -360,13 +368,14 @@ python -m colorengarde.ui.gradio_app --checkpoint outputs/best_checkpoint.pt --s
 ```
 
 At least one checkpoint must be supplied. A package whose `architecture_name` is
-`image_only_unet` is always labelled **Image-only baseline**, even if it is passed via
+`image_only_unet` is always labelled **Image-only baseline**, and one whose `architecture_name` is
+`expert_conditioned_unet` is labelled **Expert-only baseline**, even when they are passed via
 `--checkpoint`.
 
 The UI accepts:
 
 - an RGB image;
-- a standard, semantic, or image-only model package (any of the three checkpoints);
+- a standard, semantic, image-only, or expert-only model package (any checkpoint flag);
 - Exposure;
 - Contrast;
 - Temperature;
@@ -385,7 +394,9 @@ edits.
 
 Selecting the **image-only baseline** changes the interface deliberately: that model has
 no preference or expert inputs, so the Develop sliders are disabled, the button becomes
-"Generate rendition", and one image is produced instead of five. The comparison viewer
+"Generate rendition", and one image is produced instead of five. Selecting the
+**expert-only baseline** disables the sliders too, but keeps all five expert renditions,
+because the expert id is a real input there. The comparison viewer
 then shows that single rendition with the A–E chips hidden and a matching tag, and the
 status line states that those controls had no effect. The sliders re-enable as soon as a
 conditioned model is selected again.

@@ -30,6 +30,7 @@ Two things to keep in mind while reading this document:
 | 05, 07 | none — inline dataset/model, kept as the historical pipeline |
 | 08 | fully migrated: data, normalization, model, trainer, evaluation, packaging |
 | 07.5 | package-backed: same cells as 08 plus the `run_model` dispatch for the unconditional model |
+| 07.6 | same driver with `expert_conditioned_unet`; three-way comparison against the 07.5 and 08 checkpoints |
 | 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`) |
 | 09 | package model class and package save/load, but its own inline epoch loop and hard-coded hyperparameters |
 
@@ -301,6 +302,44 @@ The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also 
 
 **Status:** Complete for the available subset; artifacts and W&B run recorded. Generalization is still untested (pilot-scale data).
 
+## Notebook 07.6 — Expert-only baseline: (X, E)
+
+**File:** `07.6_expert_only_baseline_training.ipynb`
+**Config:** `conf/train_expert_only.yaml` (`architecture: expert_conditioned_unet`)
+
+**Purpose:** the middle rung of the conditioning ladder — train `f(X, E)` on the same 614 / 158 / 194 records, split, and schedule as Notebooks 07.5 and 08, so the gain from knowing *which expert* can be separated from the gain from the seven Develop values.
+
+| Model | Inputs | Notebook |
+| --- | --- | --- |
+| Plain U-Net (M0) | `X` | 07.5 |
+| **Expert-only** | **`X, E`** | **07.6** |
+| FiLM-conditioned (M3) | `X, P, E` | 08 |
+| Semantic + FiLM (M5) | `X, P, E` + SegFormer | 09 |
+
+### Implementation
+
+`colorengarde.models.unet.ExpertConditionedUNet` (registry key `expert_conditioned_unet`):
+
+- Encoder, decoder, channel widths (`base_channels`), GroupNorm layout and sigmoid output head are identical to the plain U-Net.
+- One `nn.Embedding(5, expert_embedding_dim)` plus two `32 -> 3` heads produce a per-expert global affine transform of the **input**: `x = image * (1 + gain(E)) + bias(E)`.
+- No preference encoder, no condition projection, no FiLM. Parameter cost: **+358** over M0 at `base_channels=16` (1,942,969 vs 1,942,611, +0.018%); 4.8% below M3 (2,041,139).
+- `gain` is 1 and `bias` is 0 at initialisation, so training starts at exactly M0's function.
+- Why the input and not a feature map: every convolution here is followed by GroupNorm, which normalises away spatially constant offsets. An expert bias added at the bottleneck is cancelled to float error and measures ~1e-7 gradient per step — it never learns. That mistake was tried first and rejected by a test.
+
+### Interfaces
+
+- `run_model(model, image, preferences, expert_ids)` dispatches on each class's `conditioning_inputs`: `("image",)`, `("image", "expert_ids")`, or `("image", "preferences", "expert_ids")`. Unused arguments are dropped, so a preference vector can never reach this model.
+- `ConditionedUNet` / `SemanticConditionedUNet` / `ImageOnlyUNet` are untouched and keep their contracts.
+- `ColorGrader.predict(image, preferences=None, expert=...)` validates only what the checkpoint consumes; `uses_preferences` / `uses_expert` expose the capability.
+- Gradio: `--expert-only-checkpoint` adds it as **Expert-only baseline** — Develop sliders disabled, but all five expert renditions are generated (the expert id *does* change the output).
+- Package: `architecture_name: expert_conditioned_unet`, `conditioning: expert_only`, `expert_count`, `expert_embedding_dim`; preference order/mean/std kept as metadata for the shared loader.
+
+### Verification so far
+
+The notebook was executed end-to-end at smoke scale (2 epochs, 4 batches/epoch, artifacts redirected to a scratch directory): model builds, trains through `FiveKTrainer`, output depends on `E` (max |Δ| 1.1e-3 after 8 optimiser steps), a completely different preference vector leaves the output bit-identical, the package reloads through `ColorGrader`, and the three-way comparison against the M0 and M3 checkpoints runs. Unit tests cover the model contract, the dispatcher, the parameter budget, the package round-trip, the trainer, and the UI wiring (39 tests total).
+
+**Status:** implemented and smoke-verified; **no full training run yet**, so there is no result to report. Target run: `colorengarde-train --config conf/train_expert_only.yaml` equivalent through the notebook, then compare `experiment_summary.json` against 07.5 and 08.
+
 ## Notebook 08 — Conditioned Full Training, Selection, and Held-out Evaluation
 
 **File:** `08_conditioned_full_training_and_evaluation.ipynb`
@@ -406,6 +445,7 @@ Added after the notebooks were first written; new experiments should use it inst
 | 8 | Notebook 06 | Color-pipeline diagnostics | Partially completed |
 | 9 | Notebook 07 | U-Net smoke / overfit checks | Completed |
 | 10 | Notebook 07.5 | Image-only baseline (ablation) | **Completed on subset** (test L1 0.1128 vs 0.0844 conditioned) |
+| 10b | Notebook 07.6 | Expert-only baseline (X, E) | Implemented + smoke-verified; full run pending |
 | 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0844) |
 | 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Completed |
 | 13 | Notebook 09 | Semantic-conditioned variant | Completed on subset; worse than 08 |

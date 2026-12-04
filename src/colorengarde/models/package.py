@@ -7,6 +7,7 @@ from typing import Mapping
 
 import torch
 
+from ..constants import EXPERT_TO_ID
 from .registry import get_model_class
 
 
@@ -41,7 +42,13 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
     architecture = str(payload["architecture_name"])
     model_class = get_model_class(architecture)
     kwargs = dict(base_channels=int(payload["base_channels"]))
-    if architecture != "image_only_unet":
+    if architecture == "expert_conditioned_unet":
+        # Expert-only model: no preference encoder and no FiLM condition width.
+        kwargs.update(
+            expert_count=int(payload.get("expert_count", len(EXPERT_TO_ID))),
+            expert_embedding_dim=int(payload.get("expert_embedding_dim", 32)),
+        )
+    elif architecture != "image_only_unet":
         kwargs.update(
             preference_dim=int(payload.get("preference_dim", 7)),
             expert_count=int(payload.get("expert_count", 5)),

@@ -32,6 +32,17 @@ IMAGE_ONLY_RESULT_NOTE = (
     "preferences and the expert profile, so those controls had no effect."
 )
 
+EXPERT_ONLY_LABEL = "Expert-only baseline"
+EXPERT_ONLY_SLIDER_NOTE = (
+    "**Develop preferences are disabled for the expert-only baseline.** This model "
+    "receives the photograph and the expert profile only: the sliders cannot change the "
+    "output, but switching expert does."
+)
+EXPERT_ONLY_RESULT_NOTE = (
+    "Generated one rendition per expert with the expert-only baseline. The Develop "
+    "preferences are not model inputs, so they had no effect."
+)
+
 # Longest side of the images embedded for the comparison viewer. Keeps the page
 # payload reasonable for very large photographs while still allowing deep zoom.
 _LIGHTBOX_MAX_SIDE = 2048
@@ -187,17 +198,40 @@ def _preferences_from_values(values) -> dict:
     return dict(zip(PREFERENCE_KEYS, values))
 
 
+def _conditioning_inputs(predictor) -> tuple[str, ...]:
+    """Which tensors the predictor's model consumes (mirrors the registry helper)."""
+    model = getattr(predictor, "model", None)
+    declared = getattr(model, "conditioning_inputs", None)
+    if declared is not None:
+        return tuple(declared)
+    if getattr(model, "accepts_conditions", True) is False:
+        return ("image",)
+    return ("image", "preferences", "expert_ids")
+
+
+def _uses_preferences(predictor) -> bool:
+    return "preferences" in _conditioning_inputs(predictor)
+
+
+def _uses_expert(predictor) -> bool:
+    return "expert_ids" in _conditioning_inputs(predictor)
+
+
 def _is_conditional(predictor) -> bool:
-    """True when the loaded model consumes preferences and expert identity."""
-    return bool(getattr(getattr(predictor, "model", None), "accepts_conditions", True))
+    """True when the model consumes the Develop preferences."""
+    return _uses_preferences(predictor)
 
 
 def color_grade_all_experts(image, preferences, predictor=None):
     """Generate one rendition for every supported expert profile.
 
-    Image-only packages produce a single rendition: their model has no condition
-    inputs, so five expert passes would be five identical images with misleading
-    captions.
+    Rendition count follows what the model actually consumes:
+
+    - ``(X, P, E)`` / ``(X, E)``: five renditions, one per expert.
+    - ``(X)``: one rendition, because the expert id is not an input.
+
+    ``preferences`` is passed only when the model uses it, so a slider move cannot
+    silently reach a model that would ignore it.
 
     Returns ``(gallery, status)`` where ``gallery`` holds ``(rgb, caption)`` pairs.
     """
@@ -206,20 +240,24 @@ def color_grade_all_experts(image, preferences, predictor=None):
     if image is None:
         return [], "Upload an image first."
 
-    if not _is_conditional(predictor):
+    if not _uses_expert(predictor):
         try:
             output = predictor.predict(image, preferences, EXPERT_LABELS[0])
         except Exception as exc:  # noqa: BLE001 - surface failures in the UI
             return [], f"Validation error for the image-only baseline: {exc}"
         return [(output, IMAGE_ONLY_LABEL)], IMAGE_ONLY_RESULT_NOTE
 
+    model_preferences = preferences if _uses_preferences(predictor) else None
     gallery = []
     for expert in EXPERT_LABELS:
         try:
-            output = predictor.predict(image, preferences, expert)
+            output = predictor.predict(image, model_preferences, expert)
         except Exception as exc:  # noqa: BLE001 - surface failures in the UI
             return gallery, f"Validation error for Expert {expert}: {exc}"
         gallery.append((output, f"Expert {expert}"))
+
+    if not _uses_preferences(predictor):
+        return gallery, EXPERT_ONLY_RESULT_NOTE
     return gallery, "Generated all five expert renditions. Click one to compare with the original."
 
 
@@ -230,13 +268,17 @@ def build_ui(
     checkpoint_path: str | Path | None,
     semantic_checkpoint_path: str | Path | None = None,
     image_only_checkpoint_path: str | Path | None = None,
+    expert_only_checkpoint_path: str | Path | None = None,
 ):
     """Build the Gradio interface.
 
-    Any of the three checkpoints may be omitted. ``image_only_checkpoint_path``
-    selects the Notebook 07.5 baseline: when it is the active model the Develop
-    sliders are disabled and a single rendition is generated, because that model
-    has no preference or expert inputs.
+    Any of the four checkpoints may be omitted. The variants are labelled and
+    driven by what their model consumes:
+
+    - ``image_only_checkpoint_path`` — (X): sliders disabled, one rendition.
+    - ``expert_only_checkpoint_path`` — (X, E): sliders disabled, five renditions
+      (switching expert changes the output).
+    - ``checkpoint_path`` / ``semantic_checkpoint_path`` — (X, P, E): everything live.
     """
     try:
         import gradio as gr
@@ -261,14 +303,21 @@ def build_ui(
         except Exception as exc:  # noqa: BLE001 - a broken checkpoint must not crash the UI
             failures.append(f"**{label} checkpoint unavailable:** {exc}")
             return
-        # Never advertise an image-only package under a conditioned label.
-        resolved = label if _is_conditional(predictor) else IMAGE_ONLY_LABEL
+        # Never advertise a package under a label its model does not honour.
+        inputs = _conditioning_inputs(predictor)
+        if "expert_ids" in inputs and "preferences" not in inputs:
+            resolved = EXPERT_ONLY_LABEL
+        elif "preferences" not in inputs:
+            resolved = IMAGE_ONLY_LABEL
+        else:
+            resolved = label
         model_options[resolved] = predictor
         _LOGGER.info("Loaded %s model from %s", resolved, path)
 
     add_model("Standard", checkpoint_path)
     add_model("Semantic", semantic_checkpoint_path)
     add_model(IMAGE_ONLY_LABEL, image_only_checkpoint_path)
+    add_model(EXPERT_ONLY_LABEL, expert_only_checkpoint_path)
 
     if model_options:
         default_model = "Standard" if "Standard" in model_options else next(iter(model_options))
@@ -289,22 +338,34 @@ def build_ui(
     if semantic_predictor is None:
         failures.append(_SEMANTIC_MISSING_NOTE)
     notice = "\n\n".join(failures)
-    initial_conditional = (
-        True if default_model is None else _is_conditional(model_options[default_model])
+    initial_preferences = (
+        True if default_model is None else _uses_preferences(model_options[default_model])
+    )
+    initial_expert = (
+        True if default_model is None else _uses_expert(model_options[default_model])
     )
 
     def update_conditioning_controls(model_name):
         """Enable/disable the conditioning controls for the selected model."""
         predictor = model_options.get(model_name)
-        conditional = True if predictor is None else _is_conditional(predictor)
+        uses_preferences = True if predictor is None else _uses_preferences(predictor)
+        uses_expert = True if predictor is None else _uses_expert(predictor)
+
+        if uses_preferences:
+            note = ""
+        elif uses_expert:
+            note = EXPERT_ONLY_SLIDER_NOTE
+        else:
+            note = IMAGE_ONLY_SLIDER_NOTE
+
         return (
-            *[gr.update(interactive=conditional) for _ in PREFERENCE_KEYS],
-            "" if conditional else IMAGE_ONLY_SLIDER_NOTE,
+            *[gr.update(interactive=uses_preferences) for _ in PREFERENCE_KEYS],
+            note,
             gr.update(label=(
-                "Expert renditions (A–E)" if conditional else "Image-only baseline rendition"
+                "Expert renditions (A–E)" if uses_expert else "Image-only baseline rendition"
             )),
             gr.update(value=(
-                "Generate all expert renditions" if conditional else "Generate rendition"
+                "Generate all expert renditions" if uses_expert else "Generate rendition"
             )),
         )
 
@@ -312,18 +373,18 @@ def build_ui(
         predictor = model_options.get(model_name)
         if predictor is None:
             return [], _EMPTY_PAYLOAD, "No model checkpoint is loaded."
-        conditional = _is_conditional(predictor)
+        uses_expert = _uses_expert(predictor)
         gallery, status = color_grade_all_experts(
             image, _preferences_from_values(values), predictor=predictor,
         )
-        expected = len(EXPERT_LABELS) if conditional else 1
+        expected = len(EXPERT_LABELS) if uses_expert else 1
         if len(gallery) != expected:
             return gallery, _EMPTY_PAYLOAD, status
         try:
             payload = _lightbox_payload_html(
                 image,
                 [output for output, _ in gallery],
-                single=not conditional,
+                single=not uses_expert,
                 label=gallery[0][1] if gallery else None,
             )
         except Exception as exc:  # noqa: BLE001 - the gallery is still useful without the viewer
@@ -361,7 +422,8 @@ def build_ui(
             "Upload a photograph and set the requested Develop preferences. Generation "
             "produces all five expert renditions (A–E) side by side. Selecting the "
             "image-only baseline produces a single rendition instead, because that model "
-            "receives neither preferences nor an expert profile.",
+            "receives neither preferences nor an expert profile; the expert-only baseline "
+            "keeps the five renditions but ignores the Develop sliders.",
             elem_id="app-header",
         )
         if notice:
@@ -400,7 +462,8 @@ def build_ui(
                 "the training records."
             )
             preferences_note = gr.Markdown(
-                "" if initial_conditional else IMAGE_ONLY_SLIDER_NOTE,
+                "" if initial_preferences
+                else (EXPERT_ONLY_SLIDER_NOTE if initial_expert else IMAGE_ONLY_SLIDER_NOTE),
                 elem_classes=["semantic-note"],
             )
             for row_controls in (PREFERENCE_CONTROLS[:4], PREFERENCE_CONTROLS[4:]):
@@ -413,12 +476,12 @@ def build_ui(
                             value=control["value"],
                             label=control["label"],
                             scale=1,
-                            interactive=initial_conditional,
+                            interactive=initial_preferences,
                         )
 
         with gr.Row():
             run = gr.Button(
-                "Generate all expert renditions" if initial_conditional else "Generate rendition",
+                "Generate all expert renditions" if initial_expert else "Generate rendition",
                 variant="primary",
                 scale=2,
             )
@@ -434,7 +497,7 @@ def build_ui(
         # before/after viewer instead.
         expert_gallery = gr.Gallery(
             label=(
-                "Expert renditions (A–E)" if initial_conditional
+                "Expert renditions (A–E)" if initial_expert
                 else "Image-only baseline rendition"
             ),
             elem_id="expert-gallery",
@@ -690,17 +753,32 @@ def main():
             "inputs: selecting it disables the sliders and produces one rendition."
         ),
     )
+    parser.add_argument(
+        "--expert-only-checkpoint",
+        help=(
+            "Expert-only baseline package (Notebook 07.6, X + E). It has no preference "
+            "input: selecting it disables the sliders but keeps the five expert renditions."
+        ),
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
-    if not (args.checkpoint or args.semantic_checkpoint or args.image_only_checkpoint):
+    if not (
+        args.checkpoint
+        or args.semantic_checkpoint
+        or args.image_only_checkpoint
+        or args.expert_only_checkpoint
+    ):
         parser.error(
             "provide at least one of --checkpoint, --semantic-checkpoint, "
-            "--image-only-checkpoint"
+            "--image-only-checkpoint, --expert-only-checkpoint"
         )
     # Gradio 6 applies presentation (theme/css/head) at launch time, not on Blocks.
     build_ui(
-        args.checkpoint, args.semantic_checkpoint, args.image_only_checkpoint
+        args.checkpoint,
+        args.semantic_checkpoint,
+        args.image_only_checkpoint,
+        args.expert_only_checkpoint,
     ).launch(
         server_name=args.host,
         server_port=args.port,

@@ -57,7 +57,12 @@ class ExperimentConfig:
 class TrainingConfig:
     """Model and optimisation settings (``hyperparams``)."""
 
-    architecture: Literal["conditioned_unet_film", "image_only_unet", "semantic_conditioned_unet"] = "conditioned_unet_film"
+    architecture: Literal[
+        "conditioned_unet_film",
+        "expert_conditioned_unet",
+        "image_only_unet",
+        "semantic_conditioned_unet",
+    ] = "conditioned_unet_film"
     patch_size: int = 256
     base_channels: int = 16
     batch_size: int = 4
