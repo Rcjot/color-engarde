@@ -184,8 +184,9 @@ Recommended notebook sequence:
 7. `06_color_pipeline_validation.ipynb`
 8. `07_unet_architecture_and_training.ipynb`
 9. `08_conditioned_full_training_and_evaluation.ipynb`
+10. `09_semantic_conditioned_full_training_and_evaluation.ipynb`
 
-Notebook 08 must use held-out test data only for final evaluation; validation data is used for model selection.
+Notebook 08 must use held-out test data only for final evaluation; validation data is used for model selection. Notebook 09 repeats the same protocol with a frozen SegFormer prior fused into the first U-Net stage; keep both runs' artifacts so the paired comparison is possible.
 
 ## Training API
 
