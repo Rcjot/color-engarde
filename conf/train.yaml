@@ -3,23 +3,23 @@
 # Unknown keys are rejected, so typos fail loudly instead of being ignored.
 
 experiment:
-  num_epochs: 80
+  num_epochs: 2
   output_dir: outputs/training/conditioned_unet
 
   # Weights & Biases. Set enabled: true (or pass --wandb on the CLI) to log runs.
   # Credentials come from `wandb login` / $WANDB_API_KEY; self-hosted instances
   # work by setting $WANDB_BASE_URL, as in the TRACERS project.
   wandb:
-    enabled: false
+    enabled: true
     project: color-engarde
     entity: null
-    run_name: null            # null -> wandb-generated name
-    mode: online              # online | offline | disabled
+    run_name: null # null -> wandb-generated name
+    mode: online # online | offline | disabled
     tags: []
     notes: ""
-    log_images: true          # log input/target/prediction panels
-    image_interval: 10        # epochs between image panels
-    image_max_items: 4        # validation samples per panel
+    log_images: true # log input/target/prediction panels
+    image_interval: 10 # epochs between image panels
+    image_max_items: 4 # validation samples per panel
 
 hyperparams:
   patch_size: 256
@@ -32,4 +32,4 @@ hyperparams:
   use_amp: true
   seed: 42
   num_workers: 0
-  max_train_batches: null     # null -> use every batch (debug/short runs)
+  max_train_batches: null # null -> use every batch (debug/short runs)

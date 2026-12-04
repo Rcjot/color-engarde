@@ -186,7 +186,7 @@ Recommended notebook sequence:
 9. `08_conditioned_full_training_and_evaluation.ipynb`
 10. `09_semantic_conditioned_full_training_and_evaluation.ipynb`
 
-Notebook 08 must use held-out test data only for final evaluation; validation data is used for model selection. Notebook 09 repeats the same protocol with a frozen SegFormer prior fused into the first U-Net stage; keep both runs' artifacts so the paired comparison is possible.
+Notebook 08 must use held-out test data only for final evaluation; validation data is used for model selection. It is a thin driver over the package: manifests are validated with `colorengarde.data`, the dataset/model/loss/trainer come from `colorengarde.data.dataset`, `colorengarde.models`, and `colorengarde.training`, and every hyperparameter is read from `conf/train.yaml`. Notebook 09 repeats the same protocol with a frozen SegFormer prior fused into the first U-Net stage; keep both runs' artifacts so the paired comparison is possible.
 
 ## Experiment configuration
 

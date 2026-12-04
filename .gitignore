@@ -31,7 +31,9 @@ outputs/logs/
 outputs/results/
 
 # Local datasets and calibration text
-data/
+# NOTE: anchored to the repository root — an unanchored "data/" also hides the
+# src/colorengarde/data/ package, which must stay tracked.
+/data/
 datasets/
 *.txt
 
@@ -48,6 +50,6 @@ Thumbs.db
 docs/misc/
 
 third_party/
-data/
+/data/
 
 outputs/

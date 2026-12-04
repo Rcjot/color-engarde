@@ -34,3 +34,15 @@ def test_source_split_rejects_leakage():
     frame = pd.DataFrame({"source_basename": ["a", "a", "b"], "split": ["train", "test", "train"]})
     with pytest.raises(ValueError, match="leakage"):
         validate_source_split(frame)
+
+
+def test_normalization_from_dict_accepts_legacy_preference_order_key():
+    payload = {
+        "schema_version": "preference_normalization_v1",
+        "preference_order": list(PREFERENCE_COLUMNS),
+        "mean": [0.0] * 7,
+        "std": [1.0] * 7,
+    }
+    normalization = PreferenceNormalization.from_dict(payload)
+    assert normalization.feature_order == PREFERENCE_COLUMNS
+    assert normalization.normalize([0.0] * 7).tolist() == [0.0] * 7
