@@ -302,7 +302,6 @@ The UI accepts:
 
 - an RGB image;
 - a standard or semantic model package (when both checkpoints are supplied);
-- expert profile A-E, or all expert profiles A-E at once;
 - Exposure;
 - Contrast;
 - Temperature;
@@ -310,6 +309,14 @@ The UI accepts:
 - Shadows;
 - Vibrance;
 - Saturation.
+
+One click generates all five expert renditions (A–E) side by side; the expert
+profile is never chosen one at a time. When a semantic checkpoint is loaded, the
+UI also shows an illustrative ADE20k argmax panel computed by the checkpoint's
+frozen SegFormer branch, with the largest segments labeled by class name and area
+share. That panel describes the pretrained segmenter's view of the photograph; it
+is not FiveK ground truth and does not show which regions the enhancement model
+edits.
 
 The UI starts only as designed by the available checkpoints and dependencies. Missing checkpoints are reported without silently inventing model weights.
 

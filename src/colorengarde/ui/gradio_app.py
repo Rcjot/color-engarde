@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
-
-import numpy as np
 
 EXPERT_LABELS = ["A", "B", "C", "D", "E"]
 
@@ -79,8 +76,19 @@ _CSS = """
 #app-header h1 { font-size: 1.6rem; margin-bottom: 0.1rem; }
 #app-header p { color: var(--body-text-color-subdued, #6b7280); margin-top: 0; }
 .load-warning { color: var(--error-color, #b91c1c); }
+.semantic-note { color: var(--body-text-color-subdued, #6b7280); font-size: 0.9rem; margin-top: -0.4rem; }
 .top-bar { max-width: 340px; }
 """
+
+_SEMANTIC_NOTE = (
+    "The ADE20k panel is illustrative: it shows the frozen, pretrained SegFormer "
+    "branch's view of the photograph. It is not FiveK ground truth, and it does not "
+    "show which regions the enhancement model edits."
+)
+_SEMANTIC_MISSING_NOTE = (
+    "The ADE20k panel is unavailable because no semantic checkpoint was loaded. "
+    "Start the app with `--semantic-checkpoint` to show it."
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,27 +97,11 @@ def _preferences_from_values(values) -> dict:
     return dict(zip(PREFERENCE_KEYS, values))
 
 
-def color_grade_image(image, preferences, expert, predictor=None):
-    """Grade one image for one expert profile.
-
-    Returns ``(output, metadata_json, status)``.
-    """
-    if predictor is None:
-        raise RuntimeError("A checkpoint-backed predictor is required")
-    if image is None:
-        return None, "{}", "Upload an image first."
-    try:
-        output = predictor.predict(image, preferences, expert)
-        status = "Valid RGB output; preferences and expert resolved."
-    except Exception as exc:  # surface any validation failure to the user
-        status = f"Validation error: {exc}"
-        output = np.asarray(image)
-    metadata = getattr(predictor, "last_metadata", {})
-    return output, json.dumps(metadata, indent=2), status
-
-
 def color_grade_all_experts(image, preferences, predictor=None):
-    """Generate one rendition for every supported expert profile."""
+    """Generate one rendition for every supported expert profile.
+
+    Returns ``(gallery, status)`` where ``gallery`` holds ``(rgb, caption)`` pairs.
+    """
     if predictor is None:
         raise RuntimeError("A checkpoint-backed predictor is required")
     if image is None:
@@ -118,7 +110,7 @@ def color_grade_all_experts(image, preferences, predictor=None):
     for expert in EXPERT_LABELS:
         try:
             output = predictor.predict(image, preferences, expert)
-        except Exception as exc:  # surface any validation failure to the user
+        except Exception as exc:  # noqa: BLE001 - surface failures in the UI
             return gallery, f"Validation error for Expert {expert}: {exc}"
         gallery.append((output, f"Expert {expert}"))
     return gallery, "Generated all five expert renditions."
@@ -131,6 +123,10 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
         raise RuntimeError("Install the 'ui' extra to use Gradio") from exc
 
     from ..inference.predictor import ColorGrader
+    from ..inference.semantic_preview import (
+        render_semantic_preview,
+        supports_semantic_preview,
+    )
 
     model_options = {}
     failures = []
@@ -142,7 +138,7 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
         try:
             model_options[label] = ColorGrader(path)
             _LOGGER.info("Loaded %s model from %s", label, path)
-        except Exception as exc:  # a broken checkpoint must not crash the UI
+        except Exception as exc:  # noqa: BLE001 - a broken checkpoint must not crash the UI
             failures.append(f"**{label} checkpoint unavailable:** {exc}")
 
     add_model("Standard", checkpoint_path)
@@ -156,31 +152,41 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
             "**No usable checkpoint was loaded.** Generation is disabled until a "
             "valid checkpoint is supplied."
         )
+
+    # The illustration only needs the frozen SegFormer branch, so it works with any
+    # generator selection once a semantic checkpoint has been loaded.
+    semantic_predictor = next(
+        (predictor for predictor in model_options.values()
+         if supports_semantic_preview(predictor.model)),
+        None,
+    )
+    if semantic_predictor is None:
+        failures.append(_SEMANTIC_MISSING_NOTE)
     notice = "\n\n".join(failures)
 
-    def callback(model_name, image, expert, *values):
-        predictor = model_options.get(model_name)
-        if predictor is None:
-            return None, "{}", "No model checkpoint is loaded."
-        return color_grade_image(
-            image, _preferences_from_values(values), expert, predictor=predictor,
-        )
-
-    def all_experts_callback(model_name, image, *values):
+    def generate_callback(model_name, image, *values):
         predictor = model_options.get(model_name)
         if predictor is None:
             return [], "No model checkpoint is loaded."
-        preferences = _preferences_from_values(values)
-        gallery, status = color_grade_all_experts(image, preferences, predictor=predictor)
-        if gallery and image is not None:
-            gallery.insert(0, (image, "Original"))
-        return gallery, status
+        return color_grade_all_experts(
+            image, _preferences_from_values(values), predictor=predictor,
+        )
+
+    def semantic_callback(image):
+        if image is None or semantic_predictor is None:
+            return None, ""
+        try:
+            preview = render_semantic_preview(semantic_predictor.model, image)
+        except Exception as exc:  # never let the illustration break generation
+            _LOGGER.exception("Semantic preview failed")
+            return None, f"**Semantic preview failed:** {exc}"
+        return preview.rgb, f"**Largest ADE20k segments:** {preview.summary}"
 
     with gr.Blocks(title="Color En Garde") as interface:
         gr.Markdown(
             "# FiveK Conditional Photo Enhancement\n\n"
-            "Upload a photograph, choose the requested Develop preferences and expert "
-            "profile, then generate the edited rendition.",
+            "Upload a photograph and set the requested Develop preferences. Generation "
+            "always produces all five expert renditions (A–E) side by side.",
             elem_id="app-header",
         )
         if notice:
@@ -195,20 +201,22 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
             )
 
         with gr.Row():
-            image = gr.Image(type="pil", label="Original", height=420)
-            generated = gr.Image(type="numpy", label="Generated rendition", height=420)
-
-        with gr.Row():
-            expert = gr.Dropdown(EXPERT_LABELS, value="A", label="Expert profile", scale=2)
-            run = gr.Button("Generate", variant="primary", scale=2)
-            all_experts = gr.Button("All experts", scale=3)
-            status = gr.Textbox(
-                value="",
-                interactive=False,
-                show_label=False,
-                scale=7,
-                lines=1,
+            image = gr.Image(
+                type="pil",
+                label="Original photograph",
+                height=420,
+                sources=["upload", "clipboard"],
             )
+            semantic_image = gr.Image(
+                type="numpy",
+                label="ADE20k segments (illustrative)",
+                height=420,
+                interactive=False,
+                buttons=["download", "fullscreen"],
+            )
+
+        gr.Markdown(_SEMANTIC_NOTE, elem_classes=["semantic-note"])
+        semantic_summary = gr.Markdown("", elem_classes=["semantic-note"])
 
         sliders = {}
         with gr.Accordion("Develop preferences", open=False):
@@ -237,25 +245,32 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
                         scale=1,
                     )
 
-        with gr.Accordion("Resolved settings", open=False):
-            metadata = gr.JSON(label="Resolved preferences and expert")
+        with gr.Row():
+            run = gr.Button("Generate all expert renditions", variant="primary", scale=2)
+            status = gr.Textbox(
+                value="",
+                interactive=False,
+                show_label=False,
+                scale=6,
+                lines=1,
+            )
 
         expert_gallery = gr.Gallery(
-            label="Expert renditions",
-            columns=6,
+            label="Expert renditions (A–E)",
+            columns=5,
             object_fit="contain",
             height=380,
         )
 
         slider_components = [sliders[key] for key in PREFERENCE_KEYS]
 
-        run.click(
-            callback,
-            [model_selector, image, expert] + slider_components,
-            [generated, metadata, status],
+        image.change(
+            semantic_callback,
+            [image],
+            [semantic_image, semantic_summary],
         )
-        all_experts.click(
-            all_experts_callback,
+        run.click(
+            generate_callback,
             [model_selector, image] + slider_components,
             [expert_gallery, status],
         )
