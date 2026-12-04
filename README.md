@@ -188,12 +188,37 @@ Recommended notebook sequence:
 
 Notebook 08 must use held-out test data only for final evaluation; validation data is used for model selection. Notebook 09 repeats the same protocol with a frozen SegFormer prior fused into the first U-Net stage; keep both runs' artifacts so the paired comparison is possible.
 
+## Experiment configuration
+
+Run settings live in `conf/train.yaml` (same layout as the TRACERS project: an
+`experiment` block plus a `hyperparams` block). The schema is a structured
+OmegaConf config, so unknown keys and wrong types fail loudly.
+
+```python
+from colorengarde.training.config import load_experiment_config
+
+spec = load_experiment_config("conf/train.yaml")  # or a bare name: "train"
+spec.experiment.num_epochs        # run-level
+spec.experiment.wandb.enabled     # W&B switch
+spec.hyperparams.learning_rate    # model/optimisation
+```
+
+The YAML is merged onto the dataclass defaults (`ExperimentSpec`), so a partial
+file is valid. Validate and echo the resolved config with:
+
+```powershell
+colorengarde-train --config conf/train.yaml
+colorengarde-train --config conf/train.yaml --num-epochs 5 --wandb
+```
+
 ## Training API
 
 The reusable trainer is available from `colorengarde.training`:
 
 ```python
-from colorengarde.training.trainer import FiveKTrainer, TrainingConfig
+from colorengarde.training import FiveKTrainer, load_experiment_config
+
+spec = load_experiment_config("conf/train.yaml")
 
 trainer = FiveKTrainer(
     model=model,
@@ -201,14 +226,15 @@ trainer = FiveKTrainer(
     train_loader=train_loader,
     validation_loader=validation_loader,
     device="cuda",
-    config=TrainingConfig(),
-    output_dir="outputs/experiments/example",
+    config=spec.hyperparams,      # also accepts a dict or the YAML path
+    experiment=spec.experiment,   # num_epochs, output_dir, wandb settings
 )
 
 experiment_metadata = trainer.fit()
 ```
 
-The trainer handles:
+Passing `config="conf/train.yaml"` (a path) fills both blocks. `output_dir=` still
+overrides `experiment.output_dir`. The trainer handles:
 
 - masked L1 training and validation;
 - AMP where available;
@@ -216,9 +242,36 @@ The trainer handles:
 - learning-rate scheduling;
 - early stopping;
 - validation-based best-checkpoint selection;
-- history and metadata JSON export.
+- per-epoch history (`masked_l1`, `psnr`, `learning_rate`, `epoch_seconds`);
+- experiment metadata JSON export;
+- optional Weights & Biases logging.
 
 Test/evaluation should remain separate from model-selection logic.
+
+### Weights & Biases
+
+Set `experiment.wandb.enabled: true` in the YAML (or pass `--wandb`) and install
+the extra:
+
+```powershell
+pip install -e .[experiment]
+wandb login
+```
+
+Logged per epoch: `train/masked_l1`, `train/psnr`, `val/masked_l1`, `val/psnr`,
+`val/best_masked_l1`, `metrics/learning_rate`, `time/*`, plus an
+input | target | prediction image panel every `image_interval` epochs. The run
+config records both blocks of the YAML, the best epoch/loss go to the run summary,
+and the run URL is written to `experiment_metadata.json` and the checkpoint.
+
+`wandb.mode` accepts `online`, `offline`, or `disabled`; self-hosted instances use
+`WANDB_BASE_URL` (this machine is already logged in to the Forge instance via
+`~/netrc`):
+
+```powershell
+$env:WANDB_BASE_URL = "https://api.forge.coreweave.com"; colorengarde-train --config conf/train.yaml
+```
+
 
 ## Model package
 

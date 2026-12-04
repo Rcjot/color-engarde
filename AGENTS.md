@@ -693,6 +693,8 @@ Hardware context: RTX 4060 with 8 GB VRAM and 32 GB system RAM.
 - Do not apply arbitrary color augmentation to the input or target without considering that it changes the relationship to the conditioning vector and expert edit. Color augmentation can invalidate the supervised condition-target relationship.
 - Do not use patches from the same source image across different partitions.
 - Save checkpoints, configuration, control schema, normalization values, expert-ID mapping, dataset-manifest version, and random seeds needed to reproduce an experiment.
+- Run settings live in `conf/train.yaml` (`experiment` + `hyperparams` blocks, loaded by `colorengarde.training.config.load_experiment_config`). Change hyperparameters there rather than hard-coding them in notebooks; the schema rejects unknown keys.
+- Weights & Biases logging is optional and off by default, controlled by `experiment.wandb.enabled`. It logs losses, PSNR, learning rate, timings and an input/target/prediction image panel; the run URL is stored in `experiment_metadata.json` and the checkpoint. `WANDB_BASE_URL` targets a self-hosted instance.
 
 The first conditioned training run should be a small-subset overfitting/pipeline test on a few validated source photographs and their available eligible expert renditions. It must verify the complete forward/loss/backprop path and actual gradient updates in both condition encoders. This is a pipeline and learning-capacity sanity check, not evidence of generalization. Do not start full FiveK training until record-level full-catalog settings and the storage plan are ready.
 
