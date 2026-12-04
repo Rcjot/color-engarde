@@ -1,179 +1,150 @@
-# Project Progress — Notebooks 08 and 09
+# CSC173 Deep Computer Vision Project Progress Report
 
-**Reconciled:** 2026-12-04
+**Student:** [Your Name], [ID]  
+**Date:** 2026-12-04  
+**Repository:** [https://github.com/yourusername/CSC173-DeepCV-YourLastName](https://github.com/yourusername/CSC173-DeepCV-YourLastName)
 
-## Summary
+## 📊 Current Status
 
-The project has completed its first reproducible full-subset training and held-out evaluation runs for two related architectures:
+| Milestone                        | Status       | Notes                                                                                                                                   |
+| -------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Dataset Preparation              | ✅ Completed | 966 eligible expert/source pairs from 198 source photographs were prepared and grouped by source for training, validation, and testing. |
+| Initial Training                 | ✅ Completed | Notebook 08 plain FiLM-conditioned U-Net trained for 80 epochs maximum; best validation checkpoint occurred at epoch 62.                |
+| Semantic Architecture Experiment | ✅ Completed | Notebook 09 SegFormer-augmented U-Net trained for 80 epochs maximum; best validation checkpoint occurred at epoch 54.                   |
+| Baseline Evaluation              | ✅ Completed | Notebook 08 held-out test masked L1: 0.084386; masked PSNR: 20.0388 dB.                                                                 |
+| Architecture Comparison          | ✅ Completed | Notebook 09 was worse than Notebook 08 on validation and test metrics, so the plain conditioned U-Net remains the baseline.             |
+| Model Fine-tuning                | ⏳ Pending   | Preference/expert sensitivity, ablation studies, and full-dataset fine-tuning remain.                                                   |
 
-1. **Notebook 08 — `ConditionedUNet`**: a compact FiLM-conditioned U-Net receiving the source RGB image, seven normalized Lightroom preferences, and expert identity A–E.
-2. **Notebook 09 — `SemanticConditionedUNet`**: the same U-Net with a frozen SegFormer-B0 ADE20k semantic prior fused into the first encoder stage.
+## 1. Dataset Progress
 
-Both runs used the same manifests, source-grouped split, 256×256 patches, batch size 4, learning-rate schedule, random seed, masked-L1 loss, and checkpoint-selection rule. The test split was evaluated only after validation had selected the best checkpoint.
+- **Total source photographs:** 198 in the executed subset
+- **Eligible expert/source pairs:** 966
+- **Train/Val/Test split:** 614/158/194 pairs; 126/32/40 source photographs
+- **Classes implemented:** Five categorical expert identities: A, B, C, D, and E
+- **Preprocessing applied:** RAW-pair preprocessing, DNG rendering, expert TIFF target loading, aligned/cropped RGB pairs, validity masks, and synchronized 256×256 crops
+- **Preference vector:** Seven normalized Lightroom Develop values in fixed order: Exposure, Contrast, Temperature, Tint, Shadows, Vibrance, and Saturation
+- **Split policy:** Every expert rendition from a source photograph remained in the same train, validation, or test partition
 
-This is evidence for the available subset and preprocessing configuration, not evidence of generalization to the full FiveK dataset or arbitrary photographs.
+**Sample test prediction — Notebook 08:**
 
-## Dataset and split
+![Notebook 08 Test Prediction](../outputs/experiments/notebook08_conditioned_full_training/test_prediction_preview_offset0_n5.png)
 
-The two experiments used 966 eligible expert/source pairs from 198 source photographs:
+**Sample test prediction — Notebook 09:**
 
-| Split      | Source photographs | Eligible pairs |
-| ---------- | -----------------: | -------------: |
-| Train      |                126 |            614 |
-| Validation |                 32 |            158 |
-| Test       |                 40 |            194 |
-| **Total**  |            **198** |        **966** |
+![Notebook 09 Test Prediction](../outputs/experiments/notebook09_semantic_conditioned_full_training/test_prediction_preview_offset0_n5.png)
 
-All renditions of a source photograph remained in the same partition.
+## 2. Training Progress
 
-The preference vector remained fixed to:
+### Notebook 08 — FiLM-Conditioned U-Net
 
-1. `pref_exposure`
-2. `pref_contrast`
-3. `pref_temperature`
-4. `pref_tint`
-5. `pref_shadows`
-6. `pref_vibrance`
-7. `pref_saturation`
+- **Architecture:** Compact U-Net with preference MLP, expert embedding, and FiLM modulation
+- **Patch size:** 256×256
+- **Batch size:** 4
+- **Learning rate:** `2e-4`
+- **Weight decay:** `1e-5`
+- **Random seed:** 42
+- **Loss:** Validity-mask-weighted L1
+- **Trainable parameters:** 2,041,139
+- **Best checkpoint:** Epoch 62
+- **Maximum epochs:** 80
 
-## Notebook 08 — plain conditioned U-Net
+**Training Curves — Notebook 08:**
 
-### Architecture
+Training-history and validation curves were recorded in:
 
-The baseline model is a compact FiLM-conditioned U-Net with:
+- `../outputs/experiments/notebook08_conditioned_full_training/training_history.csv`
 
-- 16 base channels;
-- a seven-input preference MLP;
-- a learned five-class expert embedding;
-- one shared joint condition representation;
-- FiLM modulation at the U-Net encoder stages and bottleneck;
-- masked-L1 reconstruction loss;
-- approximately 2.041 million trainable parameters.
+The training loss decreased substantially, and validation L1 reached its minimum at epoch 62. The checkpoint was selected using validation masked L1, before test evaluation.
 
-### Training result
+### Notebook 09 — SegFormer-Augmented U-Net
 
-- Maximum epochs: 80
-- Learning rate: `2e-4`
-- Weight decay: `1e-5`
-- AMP: enabled on CUDA
-- Best epoch: 62
-- Best validation masked L1: **0.085038**
+- **Architecture:** Notebook 08 U-Net plus frozen `nvidia/segformer-b0-finetuned-ade-512-512` ADE20k features
+- **Frozen SegFormer parameters:** 3,752,694
+- **Trainable parameters:** 2,044,131
+- **Best checkpoint:** Epoch 54
+- **Maximum epochs:** 80
 
-Training and validation losses decreased substantially over the run. The best checkpoint was retained according to validation masked L1 rather than test performance.
+**Training Curves — Notebook 09:**
 
-### Held-out test result
+Training-history and validation curves were recorded in:
 
-- Test masked L1: **0.084386**
-- Test masked PSNR: **20.0388 dB**
-- Test pairs: 194
+- `../outputs/experiments/notebook09_semantic_conditioned_full_training/training_history.csv`
 
-The test metrics confirm reconstruction performance on source photographs withheld from training and checkpoint selection. They do not establish aesthetic preference or object-aware editing quality.
+The semantic branch remained frozen and used only its projected segmentation probabilities in the U-Net branch.
 
-### Artifacts
+### Architecture Comparison
 
-- `outputs/experiments/notebook08_conditioned_full_training/training_history.csv`
-- `outputs/experiments/notebook08_conditioned_full_training/test_per_sample_metrics.csv`
-- `outputs/experiments/notebook08_conditioned_full_training/test_prediction_preview_offset0_n5.png`
-- `outputs/experiments/notebook08_conditioned_full_training/experiment_summary.json`
-- `outputs/best_checkpoint.pt`
-- `outputs/best_model_package.pt`
+| Metric                    | Notebook 08 — Plain FiLM U-Net | Notebook 09 — SegFormer + FiLM U-Net | Delta (09 − 08) |
+| ------------------------- | -----------------------------: | -----------------------------------: | --------------: |
+| Trainable parameters      |                      2,041,139 |                            2,044,131 |          +2,992 |
+| Best epoch                |                             62 |                                   54 |              −8 |
+| Best validation masked L1 |                       0.085038 |                             0.085874 |       +0.000836 |
+| Test masked L1            |                       0.084386 |                             0.103028 |       +0.018642 |
+| Test masked PSNR          |                     20.0388 dB |                           18.4743 dB |      −1.5645 dB |
+| Expert A test L1          |                       0.080674 |                             0.100680 |       +0.020006 |
+| Expert E test L1          |                       0.084517 |                             0.101046 |       +0.016529 |
+| Mean epoch time           |                        41.34 s |                              66.36 s |        +25.02 s |
 
-## Notebook 09 — SegFormer-augmented conditioned U-Net
+**Current Metrics — Notebook 08:**
 
-### Architecture
+| Metric             | Train/Validation Result | Held-out Test Result |
+| ------------------ | ----------------------- | -------------------- |
+| Masked L1          | 0.085038 at epoch 62    | 0.084386             |
+| Masked PSNR        | 19.9956 dB at epoch 62  | 20.0388 dB           |
+| Eligible pairs     | 614 / 158               | 194                  |
+| Source photographs | 126 / 32                | 40                   |
 
-Notebook 09 changes only the model branch: it uses the same FiLM-conditioned U-Net, but adds:
+Masked L1 and PSNR are reconstruction metrics, not complete measures of perceptual color-grading quality.
 
-- frozen `nvidia/segformer-b0-finetuned-ade-512-512` SegFormer-B0 weights;
-- a semantic resize to 512×512;
-- ADE20k class probabilities projected into the U-Net channel width;
-- concatenation with the first encoder feature stage before FiLM;
-- 3,752,694 frozen SegFormer parameters;
-- 2,044,131 trainable parameters.
+## 3. Challenges Encountered & Solutions
 
-The SegFormer branch is frozen and forced to evaluation mode. It supplies image features but has no FiveK semantic target, semantic mask loss, or object-level supervision.
+| Issue                                                                              | Status                             | Resolution                                                                                                                               |
+| ---------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Metadata and image records could be mixed between catalogs and processed manifests | ✅ Fixed                           | Manifest joins were validated by sample ID and source/expert identity.                                                                   |
+| Source-image leakage across train/validation/test                                  | ✅ Fixed                           | A source-grouped split keeps all expert renditions for one photograph in one partition.                                                  |
+| Preference values may be missing or non-numeric                                    | ✅ Fixed                           | Individual records were retained in metadata manifests but filtered at Dataset construction by eligibility and finite preference values. |
+| CUDA memory constraints                                                            | ✅ Managed                         | Used 256×256 patches, batch size 4, 16 base channels, AMP, and gradient clipping.                                                        |
+| Validation and test normalization leakage                                          | ✅ Fixed                           | Preference normalization uses training-source statistics only.                                                                           |
+| Frozen semantic branch not improving reconstruction                                | ✅ Resolved for this project stage | Notebook 09 was rejected for adoption; the plain FiLM U-Net remains the baseline.                                                        |
+| Runtime cost of SegFormer                                                          | ✅ Resolved for this project stage | Notebook 09 averaged 25 seconds more per epoch, providing no measured benefit.                                                           |
+| Full FiveK storage and preprocessing scale                                         | ⏳ Ongoing                         | Pilot storage and full-dataset policy still require a storage-conscious 1024/1536-pixel or patch-based design.                           |
+| Full-resolution inference                                                          | ⏳ Pending                         | Deployment support must be validated before claiming arbitrary high-resolution input support.                                            |
 
-### Training result
+## 4. Next Steps (Before Final Submission)
 
-- Maximum epochs: 80
-- Learning rate: `2e-4`
-- Weight decay: `1e-5`
-- AMP: enabled on CUDA
-- Best epoch: 54
-- Best validation masked L1: **0.085874**
+- [ ] Inspect Notebook 08 and Notebook 09 visual previews and per-expert/per-source metrics
+- [ ] Add preference-sensitivity tests while holding the input photograph fixed
+- [ ] Add expert-sensitivity tests while holding preferences and input fixed
+- [ ] Compare the plain conditioned U-Net with an image-only U-Net using the same split
+- [ ] Run additional ablations for preference-only and expert-only conditioning
+- [ ] Complete full-catalog record-level metadata extraction
+- [ ] Finalize storage-conscious preprocessing for the full dataset
+- [ ] Generate and validate the full train/validation/test manifest
+- [ ] Train and evaluate the plain baseline on the full dataset
+- [ ] Package the selected checkpoint with normalization, preference order, expert mapping, and preprocessing configuration
+- [ ] Validate end-to-end inference on a new supported photograph
+- [ ] Record a demo video showing input, preferences, expert selection, and generated output
+- [ ] Write the final README with final datasets, metrics, artifacts, limitations, and instructions
 
-### Held-out test result
+## 5. Current Interpretation and Limitations
 
-- Test masked L1: **0.103028**
-- Test masked PSNR: **18.4743 dB**
-- Test pairs: 194
+- Notebook 08 is the current adopted baseline because it performed better than Notebook 09 on both validation and held-out test metrics.
+- Notebook 09 is retained as a documented negative architecture comparison, not as a production model.
+- The subset contains 198 source photographs, so these results do not yet establish broad generalization.
+- Masked-L1/PSNR metrics do not fully measure aesthetic quality or preference satisfaction.
+- Visual previews and condition-sensitivity tests are required before interpreting the model as semantically or physically meaningful.
+- The subset models should not yet be presented as full Lightroom replacements or as causal demonstrations of individual slider effects.
 
-### Semantic package and deployment
+## 6. Saved Artifacts
 
-Notebook 09 saved and reloaded a semantic deployment package through the project package API. Its package file is:
-
-- `outputs/checkpoints/best_semantic_model_package.pt`
-
-The package includes the semantic architecture name, SegFormer model name and input size, preference order, expert mapping, normalization statistics, and image-dimension configuration.
-
-## Direct Notebook 08 / Notebook 09 comparison
-
-| Metric                    | Notebook 08 | Notebook 09 | Delta 09 − 08 |
-| ------------------------- | ----------: | ----------: | ------------: |
-| Trainable parameters      |   2,041,139 |   2,044,131 |        +2,992 |
-| Best epoch                |          62 |          54 |            −8 |
-| Best validation masked L1 |    0.085038 |    0.085874 |     +0.000836 |
-| Test masked L1            |    0.084386 |    0.103028 |     +0.018642 |
-| Test masked PSNR          |  20.0388 dB |  18.4743 dB |    −1.5645 dB |
-| Expert A test L1          |    0.080674 |    0.100680 |     +0.020006 |
-| Expert E test L1          |    0.084517 |    0.101046 |     +0.016529 |
-| Mean epoch time           |     41.34 s |     66.36 s |      +25.02 s |
-
-The semantic run was worse on validation and substantially worse on the held-out test split. It also required about 60% more average epoch time. The only architectural variable was the SegFormer prior, and all other listed run settings were intended to match.
-
-## Interpretation
-
-### Verified
-
-- The plain conditioned U-Net completed training and selected a checkpoint by held-out-source validation performance.
-- The held-out test split produced a 0.084386 masked L1 and 20.0388 dB masked PSNR.
-- The semantic model's branch was implemented, froze SegFormer as intended, and produced a deployable package.
-- The model comparison run is more detailed and slower, but did not improve reconstruction.
-
-### Strongly indicated
-
-- The frozen ADE20k prior did not provide useful transferable information for this subset and reconstruction loss.
-- The simpler FiLM U-Net is the better validated baseline in the measured setting.
-- Expert and preference conditioning remain connected to the model forward pass and were preserved in both architectures.
-
-### Not established
-
-- Object-aware or semantically aware photo editing.
-- Perceptually superior color grading.
-- Generalization to full FiveK, full-resolution inference, or unseen cameras and genres.
-- Causal control of individual Develop sliders.
-- That changing preferences or expert IDs gives physically meaningful output adjustments for every source photograph.
-- Broad transfer of the ADE20k segmentation features to FiveK image enhancement.
-
-Masked L1 and PSNR are pixel-level metrics. Visual previews and qualitative inspection remain necessary for assessing color, tone, and artifacts.
-
-## Decision
-
-**Keep the plain `ConditionedUNet` as the baseline.**
-
-Notebook 09 does not meet the adoption rule: it was not better on validation and was worse on the held-out test split. Its extra checkpoint/package storage and runtime cost are not justified by these results.
-
-The semantic architecture should remain available for isolated future work, but it should not replace the plain conditioned U-Net as the current default checkpoint.
-
-## Remaining work
-
-1. Reconcile and update older status documents whose Notebook 08/09 sections are stale or describe future plans.
-2. Inspect the Notebook 08 and Notebook 09 test previews and per-sample/per-expert distributions, not just aggregate metrics.
-3. Add explicit preference-sensitivity and expert-sensitivity results to the evaluated baseline.
-4. Compare against the image-only baseline using the same eligible subset and source split.
-5. Audit whether the subset subset/manifests are representative enough for claims beyond the pilot-scale experiment.
-6. Complete full-catalog record-level metadata export and the full FiveK split preparation.
-7. Establish a storage-conscious full-resolution or patch preprocessing policy.
-8. Package the selected plain conditioned checkpoint with the exact preprocessing and normalization configuration.
-9. Validate end-to-end DNG or supported-RGB inference on a real new photograph.
-10. Retain the Notebook 09 comparison as a negative/diagnostic architecture experiment rather than an adopted model.
+- Notebook 08 checkpoint: `../outputs/best_checkpoint.pt`
+- Notebook 08 deployment package: `../outputs/best_model_package.pt`
+- Notebook 08 history: `../outputs/experiments/notebook08_conditioned_full_training/training_history.csv`
+- Notebook 08 test metrics: `../outputs/experiments/notebook08_conditioned_full_training/test_per_sample_metrics.csv`
+- Notebook 08 summary: `../outputs/experiments/notebook08_conditioned_full_training/experiment_summary.json`
+- Notebook 09 semantic checkpoint: `../outputs/experiments/notebook09_semantic_conditioned_full_training/best_semantic_conditioned_unet.pt`
+- Notebook 09 deployment package: `../outputs/checkpoints/best_semantic_model_package.pt`
+- Notebook 09 history: `../outputs/experiments/notebook09_semantic_conditioned_full_training/training_history.csv`
+- Notebook 09 test metrics: `../outputs/experiments/notebook09_semantic_conditioned_full_training/test_per_sample_metrics.csv`
+- Notebook 09 summary: `../outputs/experiments/notebook09_semantic_conditioned_full_training/experiment_summary.json`
+- Direct 08/09 comparison: `../outputs/experiments/notebook09_semantic_conditioned_full_training/notebook08_vs_notebook09_comparison.csv`
