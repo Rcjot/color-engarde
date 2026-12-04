@@ -327,6 +327,9 @@ def build_ui(
             predictor = ColorGrader(path)
         except Exception as exc:  # noqa: BLE001 - a broken checkpoint must not crash the UI
             failures.append(f"**{label} checkpoint unavailable:** {exc}")
+            # Also say it on stderr: a single notice in the page is easy to miss when
+            # the reason is a typo'd path, and the dropdown then looks like a bug.
+            _LOGGER.error("%s checkpoint unavailable (%s): %s", label, path, exc)
             return
         # Never advertise a package under a label its model does not honour.
         inputs = _conditioning_inputs(predictor)
