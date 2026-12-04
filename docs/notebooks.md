@@ -20,107 +20,123 @@ Where:
 
 The current model is a U-Net-based image-to-image architecture with an MLP preference encoder, a learned expert embedding, and FiLM-style feature conditioning. It predicts the complete output image in one forward pass; it is not an autoregressive pixel-generation model.
 
-This document distinguishes pilot work that has actually been run from the updated full-dataset pipeline that still needs to be executed.
+Two things to keep in mind while reading this document:
+
+1. **Every measured number below comes from the 200-source "available subset", not from the official 5,000-photograph dataset.** The full dataset has not been downloaded or preprocessed yet.
+2. **The reusable code now lives in `src/colorengarde/`.** How much of it each notebook uses:
+
+| Notebook | Package usage |
+| --- | --- |
+| 05, 07 | none — inline dataset/model, kept as the historical pipeline |
+| 08 | fully migrated: data, normalization, model, trainer, evaluation, packaging |
+| 07.5 | package-backed: same cells as 08 plus the `run_model` dispatch for the unconditional model |
+| 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`) |
+| 09 | package model class and package save/load, but its own inline epoch loop and hard-coded hyperparameters |
+
+New work should import from the package instead of copying cells.
 
 ---
 
 ## Dataset and metadata workflow
 
+### What is actually on disk
+
+| Tier | Location | Records | Notes |
+| --- | --- | ---: | --- |
+| Nine-image pilot | `data/fivek_pilot/MITAboveFiveK/` | 9 sources, 45 renditions | `debug` split; pipeline debugging only |
+| Available subset | `data/fivek_subset/`, `data/processed/fivek_available_subset_shared_input/` | 200 sources, 1,000 renditions | this is what every training run so far used |
+| Full dataset | `data/fivek_full/` | 5,000 sources, 25,000 renditions | **not downloaded** |
+
+The manifests reflect the same three levels:
+
+| File | Rows | Sources | `pair_available` | `conditioned_training_eligible` |
+| --- | ---: | ---: | ---: | ---: |
+| `fivek_subset_manifest.csv` (catalog-wide, joined to available files) | 25,000 | 5,000 | 1,000 | 970 |
+| `fivek_available_subset_manifest.csv` | 1,000 | 200 | 1,000 | 970 |
+| `fivek_subset_preprocessed_manifest.csv` | 1,000 | 200 | 1,000 | 970 (995 preprocessing `OK`) |
+| `fivek_subset_group_split.csv` | 966 | 198 | — | train 614 / validation 158 / test 194 |
+
+`fivek_subset_manifest.csv` already contains all 25,000 catalog records; only 1,000 of them have downloaded image pairs. Scaling up therefore means downloading files and re-running Notebook 04, not rebuilding the manifest.
+
 ### Dataset sources
 
 Two resources have separate roles:
 
-1. The existing Lightroom catalog (`fivek.lrcat`) supplies source/expert mappings and active Develop/XMP metadata.
+1. The Lightroom catalog (`fivek.lrcat`) supplies source/expert mappings and active Develop/XMP metadata.
 2. The `MITAboveFiveK` utility supplies the working DNG and expert TIFF files used for preprocessing.
 
-Keep the existing nine-image pilot separate from the full image download:
+Keep the pilot, the subset, and the full download in separate roots:
 
 ```text
 data/
 ├── fivek_pilot/
-│   └── MITAboveFiveK/        # existing nine-image debug subset
+│   └── MITAboveFiveK/        # nine-image debug subset
+├── fivek_subset/
+│   └── MITAboveFiveK/        # the 200-source subset used for all training so far
 └── fivek_full/
-    └── MITAboveFiveK/        # train + val + test; 5,000 sources
+    └── MITAboveFiveK/        # train + val + test; 5,000 sources (not downloaded)
 ```
 
-The utility-managed full dataset is expected to contain 5,000 DNGs and five expert TIFF renditions per source (up to 25,000 TIFF targets). Its directory layout includes `raw/` and `processed/tiff16_a/` through `processed/tiff16_e/`.
+The utility-managed full dataset is expected to contain 5,000 DNGs and five expert TIFF renditions per source (up to 25,000 TIFF targets).
 
 ### Full download script
 
 **Recommended file:** `src/scripts/download_fivek_full.py`
 
-The script should instantiate `MITAboveFiveK` for all three standard splits using the same `data/fivek_full` root:
-
 | Split | Expected source photographs |
-|---|---:|
+| --- | ---: |
 | `train` | 3,500 |
 | `val` | 500 |
 | `test` | 1,000 |
 | **Total** | **5,000** |
 
-It requests experts `a` through `e`. The utility's split argument is `val` (not `validation`). Existing local files are skipped by the utility, so rerunning the script can resume a partially completed download. The script checks each split count and checks that the combined basenames are unique.
-
-Keep `src/scripts/download_fivek_pilot.py` for the `debug` split. Do not point the full download at `data/fivek_pilot`.
-
-Run from the project root:
+It requests experts `a` through `e`, verifies per-split counts, and checks that combined basenames are unique. The utility's split argument is `val` (not `validation`), and existing local files are skipped, so re-running resumes a partial download. Keep `src/scripts/download_fivek_pilot.py` for the `debug` split.
 
 ```bash
 python src/scripts/download_fivek_full.py
 ```
 
-The download step and full-catalog metadata extraction are independent: both can be run without the other. Notebook 03 requires both outputs before it can build the full manifest.
+The download and the catalog metadata extraction are independent; Notebook 03 needs both before it can build the full manifest.
 
 ---
 
 ## Notebook 01 — Lightroom Catalog Exploration
 
-**File:** `01_lrcat_exploration.ipynb`  
+**File:** `01_lrcat_exploration.ipynb`
 **Purpose:** Understand the SQLite catalog schema and determine how original photographs, virtual copies, expert collections, and metadata are represented.
-
-Main responsibilities:
 
 - Inspect catalog tables and relationships between Lightroom images, source files, and virtual copies.
 - Identify the collections corresponding to experts A–E.
 - Investigate where Develop settings and XMP metadata are stored.
 
-**Output:** A working understanding of the catalog relationships required to map expert edits to FiveK source photographs.  
 **Status:** Completed.
 
 ## Notebook 02 — Develop Parameter Mapping (pilot)
 
-**File:** `02_develop_parameter_mapping.ipynb`  
+**File:** `02_develop_parameter_mapping.ipynb`
 **Purpose:** Explore the pilot catalog/XMP mapping and extract active Develop settings for the pilot source photographs.
 
-Main responsibilities:
-
 - Decode XMP metadata stored in the catalog.
-- Parse RDF descriptions and identify active Develop settings.
+- Parse RDF descriptions and identify active settings (`crs:HasSettings=True`).
 - Associate Lightroom records with expert collection membership.
-- Audit missing or ambiguous settings rather than assuming every stored XMP value represents an active edit.
+- Audit missing or ambiguous settings instead of assuming every stored XMP value is an active edit.
 
-**Output:** Pilot audit and extracted Develop settings. The full-catalog record-level extraction is now handled by the updated Notebook 02B.  
-**Status:** Completed for the pilot; not the source for the full-catalog export.
+**Status:** Completed for the pilot; superseded by Notebook 02B for full-catalog export.
 
 ## Notebook 02B — Full Catalog Develop-Settings Survey and Record-Level Export
 
-**File:** `02B_full_catalog_develop_parameter_survey.ipynb`  
-**Updated file:** `02B_full_catalog_develop_parameter_survey_updated.ipynb`
+**File:** `02B_full_catalog_develop_parameter_survey.ipynb`
+**Purpose:** Inspect the full A–E Lightroom collections and export one row per unique (source photograph, expert, Lightroom image) mapping. Catalog-only; needs no DNG/TIFF download.
 
-**Purpose:** Inspect the full A–E Lightroom expert collections and export one row for each unique `(source photograph, expert, Lightroom image)` catalog mapping. This notebook is catalog-only; it does not require the full DNG/TIFF download.
+Responsibilities:
 
-Main responsibilities:
-
-- Read the catalog in read-only mode.
-- Resolve expert identity from Lightroom collection membership, not from virtual-copy `copyName` alone.
-- Parse XMP and accept an active Develop settings block only when exactly one RDF description is marked `crs:HasSettings=True`.
-- Preserve the complete active Develop-settings dictionary.
-- Extract the seven numeric preference values and record missing/non-numeric values explicitly.
-- Preserve non-unique catalog mappings and duplicate membership diagnostics rather than silently treating them as unique.
-- Generate aggregate coverage, mapping-quality, property-inventory, and record-level audit reports.
+- Read the catalog read-only.
+- Resolve expert identity from collection membership, never from `copyName`.
+- Accept a Develop block only when exactly one RDF description is `crs:HasSettings=True`.
+- Preserve the full active settings dictionary, plus explicit missing/non-numeric markers for the seven controls.
+- Emit aggregate coverage, mapping-quality, property-inventory, and record-level audit reports.
 
 ### Seven-control preference vector
-
-The model's initial preference order is fixed as:
 
 1. Exposure (`pref_exposure`)
 2. Contrast (`pref_contrast`)
@@ -130,165 +146,235 @@ The model's initial preference order is fixed as:
 6. Vibrance (`pref_vibrance`)
 7. Saturation (`pref_saturation`)
 
-A record is catalog-side eligible only if its source/expert mapping is unique, its active settings are valid, and all seven controls are numeric and finite. Notebook 03 adds the image-pair availability requirement.
+### Measured results (full catalog, executed)
 
-### Important previously measured aggregate results
+| Quantity | Value |
+| --- | ---: |
+| Expected expert renditions | 25,000 |
+| Distinct source photographs | 5,000 |
+| Rows in record-level export | 25,000 |
+| Valid active-settings records | 24,204 |
+| Complete seven-control vectors | 24,188 |
+| Catalog-side conditioned-eligible | 24,188 |
 
-The earlier full-catalog aggregate survey found 25,000 expected expert renditions, with 24,204 valid active-settings records and 796 missing or unusable records:
+Per-expert valid active settings: A 4,276 / B 5,000 / C 5,000 / D 4,928 / E 5,000. Experts A and D must not be excluded wholesale; eligibility is per rendition. A further 16 records fail only the seven-value completeness check.
 
-| Expert | Valid active settings |
-|---|---:|
-| A | 4,276 / 5,000 |
-| B | 5,000 / 5,000 |
-| C | 5,000 / 5,000 |
-| D | 4,928 / 5,000 |
-| E | 5,000 / 5,000 |
+**Outputs** (`data/metadata/full_catalog_develop_survey/`, all present):
 
-These are prior aggregate survey results. They do not mean the updated record-level export has already been generated. Do not exclude Experts A or D wholesale; eligibility is determined per rendition.
+- `catalog_record_level_develop_metadata.csv` / `.jsonl` — 25,000 rows with the seven `pref_*` columns and the full settings dictionary.
+- `catalog_record_level_metadata_summary.csv`, `catalog_image_expert_audit.csv`, `catalog_mapping_quality_summary.csv`, `catalog_xmp_status_summary.csv`, plus control-inventory CSVs.
+- `full_catalog_survey_summary.json` — run scope and totals.
 
-### Required outputs
-
-Default output directory: `data/metadata/full_catalog_develop_survey/`
-
-- `catalog_record_level_develop_metadata.csv` — record-level rows, seven `pref_*` columns, and `develop_settings_json`.
-- `catalog_record_level_develop_metadata.jsonl` — same record-level information, with `develop_settings` as a nested JSON object.
-- `catalog_record_level_metadata_summary.csv` — per-expert counts for records, valid active settings, complete seven-control vectors, and catalog-side eligibility.
-- `catalog_image_expert_audit.csv` and additional aggregate audit CSVs.
-- `full_catalog_survey_summary.json` — run scope and export summary.
-
-**Status:** Updated to produce the full record-level export; must still be run against the local `fivek.lrcat` to generate the files above.
+**Status:** Completed; record-level export generated from the local `fivek.lrcat`.
 
 ## Notebook 03 — Full Dataset Manifest Integration
 
-**File:** `03_dataset_manifest_integration.ipynb`  
-**Updated file:** `03_dataset_manifest_integration_updated.ipynb`
+**File:** `03_dataset_manifest_integration.ipynb`
+**Purpose:** Join the 02B record-level export with the utility-managed DNG and Expert A–E TIFF inventory.
 
-**Purpose:** Join the new 02B record-level catalog export with the full utility-managed DNG and Expert A–E TIFF inventory.
+- Match each catalog record to exactly one DNG and one expert TIFF by normalized stem plus expert letter.
+- Require a unique catalog mapping; attach the seven preference fields.
+- Preserve unresolved rows with explicit blocking reasons.
+- Set `conditioned_training_eligible` from *both* catalog-side metadata and file availability.
+- Export CSV and JSONL manifests.
 
-Default inputs:
+**Outputs:** `data/metadata/manifests/fivek_full_manifest.csv` and `.jsonl` — **not yet generated** (needs the full download).
 
-- Dataset root: `data/fivek_full/MITAboveFiveK/`
-- DNG directory: `raw/`
-- Expert TIFF directories: `processed/tiff16_a/` through `processed/tiff16_e/`
-- Catalog metadata: `data/metadata/full_catalog_develop_survey/catalog_record_level_develop_metadata.csv`
+The `fivek_subset_*` manifests used by the training notebooks were produced by this same notebook against the available files: 1,000 of the 25,000 catalog records currently have image pairs.
 
-Main responsibilities:
+A filename match or a file-existence check does not prove pixel-level correspondence; alignment and visual validation remain part of Notebook 04.
 
-- Match each catalog source/expert record to exactly one DNG and exactly one expert TIFF using the normalized source filename stem and expert letter.
-- Check that the catalog mapping is unique.
-- Attach active Develop settings and the seven preference fields.
-- Preserve unresolved records and explicit blocking reasons.
-- Determine final conditioned-training eligibility using both catalog-side metadata and DNG/TIFF availability.
-- Export the integrated CSV and JSONL manifests.
-
-**Output:**
-
-- `data/metadata/manifests/fivek_full_manifest.csv`
-- `data/metadata/manifests/fivek_full_manifest.jsonl`
-
-The manifest is expected to retain records that are ineligible, with reasons recorded. A filename match or file-existence check alone does not prove pixel-level correspondence between Lightroom settings and the TIFF; image alignment and visual validation remain part of the preprocessing stage.
-
-**Pilot result from the earlier version:** 9 source photographs, 45 potential source/expert pairs, and 43 eligible conditioned-training renditions. Two Expert A rows were ineligible because valid active Develop settings were unavailable.
-
-**Status:** Updated to consume the new 02B record-level CSV and the full dataset folders. The full run is pending; run it only after both 02B export and full image download are complete.
+**Status:** Executed for the available subset. Full run pending on the download.
 
 ## Notebook 04 — Image Preprocessing
 
 **File:** `04_image_preprocessing.ipynb`
+**Purpose:** Convert DNGs and expert TIFFs into consistent, aligned image pairs suitable for training.
 
-**Purpose:** Convert the original DNG photographs and expert TIFFs into consistent, aligned image pairs suitable for training.
+- Render each unique source DNG once into an RGB input.
+- Convert expert TIFF targets into the common working color representation using their embedded ICC profiles.
+- Align each target to its input; save validity masks for pixels affected by alignment boundaries.
+- Write a preprocessed manifest with paths, status, and diagnostics.
 
-Main responsibilities:
+### Pilot results and the full-dataset storage blocker
 
-- Render each unique source DNG once into an RGB input image.
-- Convert expert TIFF targets into a common RGB color representation.
-- Align each expert target with its source input.
-- Save validity masks for pixels affected by alignment boundaries.
-- Write a preprocessed manifest containing the processed paths and preprocessing status.
+The nine-image pilot produced 9 unique inputs and 45 targets, mean valid-pixel ratio ≈ 99.29%, and consumed ≈ 2.70 GiB (inputs ≈ 451.59 MiB, targets ≈ 2,300.21 MiB, masks/previews ≈ 8.72 MiB).
 
-### Pilot results and full-dataset storage blocker
-
-The pilot processed 9 unique inputs and 45 expert targets, with a mean valid-pixel ratio of approximately 99.29%. At the current full-resolution settings, the pilot consumed approximately 2.70 GiB:
-
-- Inputs: approximately 451.59 MiB.
-- Targets: approximately 2,300.21 MiB.
-- Masks and previews: approximately 8.72 MiB.
-
-A simple linear extrapolation to 5,000 source photographs is approximately 1.46 TiB of processed outputs. This is a rough estimate, not a guaranteed final size, but it is too large to proceed with the current full-resolution output policy on the available storage.
+A naive linear extrapolation to 5,000 sources is ≈ 1.46 TiB — far too large for the current full-resolution output policy on available storage.
 
 ### Required update before full preprocessing
 
-Test a storage-conscious 16-bit preprocessing policy on the existing pilot before processing all 5,000 sources. Compare maximum image dimensions such as 1024 and 1536 pixels, resizing inputs, aligned targets, and masks consistently (use nearest-neighbor interpolation for masks). Keep the current training crop behavior separate from this stored-image resolution decision.
+Test a storage-conscious 16-bit policy on the existing pilot: maximum dimensions around 1024 and 1536, resizing input, aligned target, and mask consistently (nearest-neighbour for masks). Keep the stored-image resolution decision separate from the 256×256 training crop.
 
-Notebook 04 must also be pointed at `fivek_full_manifest.csv` and a separate full processed-output directory before the full run.
-
-**Status:** Completed for the pilot at the previous full-resolution settings. Full-dataset run is blocked until the storage policy and paths are updated and pilot-checked.
+**Status:** Completed for the available subset. The full run is blocked on the storage policy and on the download.
 
 ## Notebook 05 — PyTorch Dataset and DataLoader
 
 **File:** `05_pytorch_dataset_dataloader.ipynb`
+**Purpose:** Prepare preprocessed pairs and conditioning tensors for training.
 
-**Purpose:** Prepare preprocessed image pairs and conditioning information for PyTorch training.
-
-Main responsibilities:
-
-- Load the preprocessed manifest from Notebook 04.
-- Read the seven preference columns and expert identity from the integrated manifest.
-- Filter to `conditioned_training_eligible` records with successful preprocessing.
-- Keep all expert renditions from one source photograph in the same train/validation/test partition.
-- Fit preference normalization using eligible training records only; apply the same statistics to validation and test.
-- Return input image, seven-value preference vector, expert ID, target image, validity mask, and identifiers.
-- Apply synchronized crops to inputs, targets, and masks.
-- Provide the masked L1 reconstruction loss helper.
-
-The expected sample components are:
+- Load the Notebook 04 manifest and the seven preference columns plus expert identity.
+- Filter to `conditioned_training_eligible` with successful preprocessing.
+- Keep all expert renditions of one source in one split.
+- Fit normalization on training rows only, reuse it elsewhere.
+- Return input image, `[7]` preference vector, expert ID, target, validity mask, identifiers.
+- Apply synchronized crops to input, target, and mask.
 
 | Component | Shape / type |
-|---|---|
+| --- | --- |
 | Input image | `[3, H, W]` |
 | Develop preferences | `[7]` |
-| Expert ID | Integer from 0–4 |
+| Expert ID | Integer 0–4 |
 | Target image | `[3, H, W]` |
 | Validity mask | `[1, H, W]` |
 
-Preference order remains Exposure, Contrast, Temperature, Tint, Shadows, Vibrance, Saturation.
+These behaviors now live in the package — `colorengarde.data.dataset.FiveKConditionedDataset`, `load_rgb_tiff`, `crop_triplet`, `pad_minimum`, `make_dataloader` — and `colorengarde.data.normalization.PreferenceNormalization` owns the normalization statistics. Notebook 05 kept its inline copy; Notebook 08 imports the package versions.
 
-**Status:** Implemented and executed on the pilot. Dataset/DataLoader smoke tests passed. Re-run against the full preprocessed manifest after Notebook 04 is updated and executed; no reason to rerun the already-passed pilot tests now.
+**Status:** Pilot and subset runs complete; the package implementations are the ones used downstream.
 
 ## Notebook 06 — Color Pipeline Validation
 
-**File:** `06_color_pipeline_validation.ipynb`  
-**Purpose:** Diagnose RAW rendering, image alignment, color management, precision, clipping, and preprocessing quality.
+**File:** `06_color_pipeline_validation.ipynb`
+**Purpose:** Diagnose RAW rendering, alignment, color management, precision, clipping, and preprocessing quality.
 
-The image checks produced useful pilot results. The RAW metadata diagnostic is incomplete because the installed `rawpy 0.28.0` does not expose the `raw.metadata` attribute used by the current diagnostic code. This is not a prerequisite for running the basic preprocessing pipeline unless a relevant issue is found.
+The image checks produced useful pilot results. The RAW-metadata diagnostic is incomplete because `rawpy 0.28.0` does not expose `raw.metadata`; this does not block the basic preprocessing path.
 
 **Status:** Partially completed; diagnostic follow-up only where it affects preprocessing decisions.
 
-## Notebook 07 — U-Net Architecture and Training
+## Notebook 07 — U-Net Architecture and Training (smoke / overfit)
 
-**File:** `07_unet_architecture_and_training.ipynb`  
-**Purpose:** Implement and test the image-to-image model.
+**File:** `07_unet_architecture_and_training.ipynb`
+**Purpose:** Implement and sanity-check the image-to-image model.
 
-The notebook contains:
+- Image-only U-Net overfit test on three fixed sources for one fixed expert (`TARGET_EXPERT = "A"`), batch = all three, 300 epochs.
+- Preference-conditioned U-Net with MLP preference encoder, expert embedding, and FiLM modulation.
+- Masked L1 loss, preference/expert gradient checks, and output-sensitivity checks.
 
-- An image-only U-Net baseline.
-- A preference-conditioned U-Net with an MLP preference encoder.
-- A learned embedding for the five expert identities.
-- FiLM-style modulation of U-Net features.
-- Masked L1 reconstruction loss and small-subset overfit checks.
+Reported image-only overfit: L1 0.290604 initial → 0.007686 after training, against a copy-input baseline of 0.063818. This shows the pipeline can memorise a tiny subset; it says nothing about generalization, and it is **not** the image-only baseline for the ablation (that is Notebook 07.5).
 
-The conditioned model passed its multi-expert pilot overfitting experiment, including preference/expert gradient checks and sensitivity checks. This verifies that the architecture and conditioning path can fit a small subset; it does not demonstrate generalization to unseen photographs or meaningful preference control at full scale.
+The notebook still defines `DoubleConv`, `FiLM`, and `ConditionedUNet` inline; the package equivalents are in `colorengarde.models.unet`.
 
-**Status:** Implemented and executed on the pilot. Full-dataset training remains pending.
+**Status:** Implemented and executed. Kept as the architecture/smoke-test notebook.
 
-## Notebook 08 — Model Evaluation and Comparison
+## Notebook 07.5 — Image-only baseline (in progress)
 
-**Proposed file:** `08_model_evaluation.ipynb`  
-**Purpose:** Evaluate model predictions on held-out source photographs.
+**File:** `07.5_image_only_baseline_training.ipynb` (43 cells, drafted)
+**Implementation plan:** `docs/misc/07_5_image_only_baseline_implementation.md` (git-ignored)
 
-Potential tasks include image reconstruction metrics (MAE, PSNR, SSIM), visual comparisons, per-expert analysis, generalization analysis, and comparisons between image-only and conditioned models.
+**Purpose:** the mandatory conditioning ablation from AGENTS §6.7 — train \(g_\phi(X)\) with no preference vector and no expert ID, on the *same* 614 / 158 / 194 records and the same schedule as Notebook 08, then compare held-out masked L1 and PSNR.
 
-**Status:** Planned. Full-dataset evaluation has not yet been performed.
+Why it exists: five renditions share one input image, so an unconditional model can learn the marginal across experts. Without this baseline, Notebook 08's numbers cannot be attributed to conditioning.
+
+Already implemented in `src/` (uncommitted at the time of writing):
+
+- `colorengarde.models.unet.ImageOnlyUNet` — plain U-Net, `architecture_name = "image_only_unet"`, `accepts_conditions = False`; `ConditionedUNet` and `SemanticConditionedUNet` gained the matching attributes.
+- `colorengarde.models.registry` — `image_only_unet` in `MODEL_REGISTRY`, plus `run_model(model, image, preferences, expert_ids)`, the single forward entry point that drops the condition arguments for image-only models.
+- `FiveKTrainer` calls `run_model`, and checkpoints store `getattr(model, "architecture_name", config.architecture)` instead of the hard-coded `conditioned_unet_film`.
+- `TrainingConfig.architecture` (`Literal[...]`, default `conditioned_unet_film`), so the YAML can select the architecture.
+- `models/package` and `inference/predictor` extended so an image-only package can still be loaded and graded.
+
+Design constraints that make the comparison valid:
+
+- All five expert renditions stay in training. Filtering to one expert would change the target distribution and invalidate the comparison with Notebook 08.
+- Capacity gap reported up front: 1,942,611 (plain) vs 2,041,139 (conditioned) trainable parameters at `base_channels: 16` — 4.9–5.1% in the conditioned model's favour, so a tie or a win for the image-only model is a safe result and a sub-5% win for the conditioned model is not.
+- Pre-training diagnostic: per-source dispersion of the five targets around their mean. It bounds what any unconditional model can achieve and makes the eventual Δ interpretable.
+
+What still blocks the first run:
+
+1. `conf/train_image_only.yaml` does not exist yet, and the notebook defaults to it.
+2. The notebook imports `from colorengarde.models.dispatch import run_model`, but the helper currently lives in `colorengarde.models.registry`; the last recorded execution of its import cell fails with `ModuleNotFoundError: No module named 'colorengarde.models.dispatch'`.
+3. No training run and no artifacts under `outputs/experiments/` yet.
+
+**Status:** In progress. No measurement to report.
+
+## Notebook 08 — Conditioned Full Training, Selection, and Held-out Evaluation
+
+**File:** `08_conditioned_full_training_and_evaluation.ipynb`
+**Purpose:** Train \(f_\theta(X,P,E)\) on the training split, select the checkpoint on validation masked L1, then evaluate that checkpoint exactly once on the held-out test split.
+
+**Now a thin driver over the package.** The notebook validates manifests with `colorengarde.data.manifest` / `.splitting`, loads `PreferenceNormalization`, builds the `FiveKConditionedDataset` and loaders, instantiates `colorengarde.models.ConditionedUNet`, and delegates training, early stopping, checkpointing, and logging to `colorengarde.training.FiveKTrainer`. Test evaluation uses `colorengarde.training.evaluate.evaluate_model`, cross-checked against per-sample `batch_metrics`. All hyperparameters come from `conf/train.yaml`; nothing about the model or schedule is hard-coded in the notebook any more. Optional Weights & Biases logging is driven by `experiment.wandb`.
+
+Environment overrides for smoke runs: `FIVEK_PROJECT_ROOT`, `FIVEK_CONFIG_PATH`, `FIVEK_NUM_EPOCHS`, `FIVEK_MAX_TRAIN_BATCHES`, `FIVEK_WANDB`, `FIVEK_OUTPUT_DIR`, `FIVEK_PACKAGE_PATH`.
+
+### Measured result (available subset)
+
+Produced by the earlier self-contained version of this notebook; the migration changed the code path, not the data, split, or schedule, and the migrated notebook was re-executed end-to-end at smoke scale.
+
+| Quantity | Value |
+| --- | ---: |
+| Architecture | `conditioned_unet_film`, `base_channels` 16 |
+| Trainable parameters | 2,041,139 |
+| Records (train / val / test) | 614 / 158 / 194 |
+| Sources (train / val / test) | 126 / 32 / 40 |
+| Best epoch | 62 |
+| Best validation masked L1 | 0.085038 |
+| **Test masked L1** | **0.084386** |
+| **Test masked PSNR** | **20.0388 dB** |
+| Mean epoch time | 41.34 s |
+
+Artifacts: `outputs/experiments/notebook08_conditioned_full_training/` (`best_conditioned_unet.pt`, previews from several test offsets) and the deployment package `outputs/checkpoints/best_model_package.pt`.
+
+Protocol: validation selects the checkpoint, test is read once, all five expert renditions of a source stay in one split. These are 200-source numbers — not a generalization claim about FiveK.
+
+**Status:** Complete for the available subset; re-runs regenerate the artifacts through the package.
+
+## Notebook 08.5 — Inference with the Notebook 08 Model
+
+**File:** `08.5_inference_with_notebook08_model.ipynb`
+**Purpose:** Re-evaluate an existing Notebook 08 checkpoint without retraining, and write a self-contained inference record.
+
+- Records the source checkpoint and its SHA-256 so the artifact is traceable.
+- Runs the 194-pair test split and writes `inference_summary.json` plus per-sample metrics and a preview strip.
+
+**Measured result:** test masked L1 0.084386, PSNR 20.0388 dB, 194 pairs / 40 sources — identical to the Notebook 08 numbers above, as expected.
+
+**Status:** Complete.
+
+## Notebook 09 — Semantic-Conditioned Full Training and Evaluation (experiment)
+
+**File:** `09_semantic_conditioned_full_training_and_evaluation.ipynb`
+**Purpose:** Test whether a frozen semantic prior helps the conditioned model.
+
+- `SemanticConditionedUNet` subclasses `ConditionedUNet`: a frozen SegFormer-B0 (ADE20k, 512 px input) produces class probabilities, which are projected to `base_channels` and fused into the first encoder stage; the FiLM path is unchanged.
+- Frozen branch: 3,752,694 parameters; trainable model: 2,044,131 (vs 2,041,139 for Notebook 08 — 2,992 more).
+- Same records, split, crop, schedule, and `base_channels` as Notebook 08.
+
+### Result: no improvement on this subset
+
+| Metric | Notebook 08 (Conditioned) | Notebook 09 (Semantic) | Δ (09 − 08) |
+| --- | ---: | ---: | ---: |
+| Best epoch | 62 | 54 | −8 |
+| Best validation masked L1 | 0.085038 | 0.085874 | +0.000836 |
+| Test masked L1 | 0.084386 | 0.103028 | **+0.018642** |
+| Test masked PSNR | 20.0388 dB | 18.4743 dB | **−1.5645 dB** |
+| Expert A test L1 | 0.080674 | 0.100680 | +0.020006 |
+| Expert E test L1 | 0.084517 | 0.101046 | +0.016529 |
+| Mean epoch time | 41.34 s | 66.36 s | +25.02 s |
+
+Source: `outputs/experiments/notebook09_semantic_conditioned_full_training/notebook08_vs_notebook09_comparison.csv`.
+
+The semantic variant is slower and clearly worse in test reconstruction at equal width. Validation losses are nearly tied, so this is not obviously a patience artifact. The honest reading: on 198 sources with 256×256 crops, a frozen 512-px ADE20k prior does not add usable signal, and its extra cost is real. Keep it as a documented negative result; do not present it as an improvement.
+
+**Status:** Complete for the available subset. It uses the package's `SemanticConditionedUNet`, `save_model_package`, and `ColorGrader`, but still runs its own epoch loop with hard-coded hyperparameters, so its numbers came from a different training code path than Notebook 08's current one. Migration to `conf/` + `FiveKTrainer` is pending.
+
+## Notebook 09.5 — Inference with the Notebook 09 Model
+
+**File:** `09.5_inference_with_notebook09_semantic_model.ipynb`
+**Purpose:** Same inference-only protocol as 08.5, against `outputs/checkpoints/best_semantic_model_package.pt`.
+
+**Measured result:** test masked L1 0.103028, PSNR 18.4743 dB, 194 pairs / 40 sources, best epoch 54 — matching Notebook 09.
+
+**Status:** Complete.
+
+---
+
+## Shared training infrastructure
+
+Added after the notebooks were first written; new experiments should use it instead of copying cells.
+
+- **Configuration:** `conf/train.yaml` holds an `experiment` block (epochs, output dir, W&B) and a `hyperparams` block (patch size, width, batch, LR, patience, seed). Load with `colorengarde.training.config.load_experiment_config`; the schema is a structured OmegaConf config, so unknown keys and wrong types fail loudly. Validate and echo the resolved YAML with `colorengarde-train --config conf/train.yaml`.
+- **Trainer:** `colorengarde.training.FiveKTrainer` owns AMP, gradient clipping, `ReduceLROnPlateau`, early stopping, validation-based checkpoint selection, history/metadata JSON, and optional W&B logging (losses, PSNR, learning rate, timings, input | target | prediction panels). The run URL is written into `experiment_metadata.json` and into every checkpoint.
+- **Packages:** `colorengarde.models.package` saves and loads deployment checkpoints with architecture name, preference order, normalization statistics, expert mapping, and image limits. A checkpoint without that metadata is not a usable artifact.
 
 ---
 
@@ -298,27 +384,34 @@ Potential tasks include image reconstruction metrics (MAE, PSNR, SSIM), visual c
 |---|---|---|---|
 | 1 | Notebook 01 | Understand Lightroom catalog structure | Completed |
 | 2 | Notebook 02 | Pilot Develop-parameter mapping | Completed for pilot |
-| 3 | Updated Notebook 02B | Full-catalog record-level metadata export | Updated; run pending |
-| 4 | `download_fivek_full.py` | Download train/val/test and all experts | Script prepared; full download pending |
-| 5 | Updated Notebook 03 | Join catalog metadata with DNG/TIFF inventory | Updated; full run pending |
-| 6 | Notebook 04 | Storage-conscious rendering and alignment | Pilot complete; update required before full run |
-| 7 | Notebook 05 | Full PyTorch Dataset/DataLoaders | Pilot complete; full run pending |
+| 3 | Notebook 02B | Full-catalog record-level metadata export | **Completed** (25,000 rows) |
+| 4 | `download_fivek_full.py` | Download train/val/test with experts A–E | Script ready; full download not started |
+| 5 | Notebook 03 | Join catalog metadata with DNG/TIFF inventory | Available subset done; full run pending download |
+| 6 | Notebook 04 | Rendering, alignment, validity masks | Available subset done; storage policy required before full run |
+| 7 | Notebook 05 | Dataset and DataLoaders | Done for subset; package version in use |
 | 8 | Notebook 06 | Color-pipeline diagnostics | Partially completed |
-| 9 | Notebook 07 | Conditioned U-Net pilot implementation | Pilot complete; full training pending |
-| 10 | Notebook 08 | Held-out evaluation | Planned |
+| 9 | Notebook 07 | U-Net smoke / overfit checks | Completed |
+| 10 | Notebook 07.5 | Image-only baseline (ablation) | **In progress** — model, registry dispatch, trainer and package support landed; notebook draft blocked on `conf/train_image_only.yaml` and a `run_model` import mismatch |
+| 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0844) |
+| 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Completed |
+| 13 | Notebook 09 | Semantic-conditioned variant | Completed on subset; worse than 08 |
+| 14 | Notebook 09.5 | Inference-only rerun of the 09 checkpoint | Completed |
+| 15 | Full-dataset training | Scale beyond 200 sources | Blocked on stages 4–6 |
 
 ### Immediate next tasks
 
-1. Run updated Notebook 02B against the existing `fivek.lrcat`. No full image download is needed for this catalog-only step.
-2. Run `python src/scripts/download_fivek_full.py` to download the train, val, and test splits with experts A–E into `data/fivek_full`.
-3. After both steps finish, run updated Notebook 03 to generate and audit `fivek_full_manifest.csv` and `.jsonl`.
-4. Update Notebook 04's dataset/manifest/output paths and test the 1024/1536 maximum-dimension 16-bit storage policy on the pilot. Do not run full-resolution full-dataset preprocessing using the old settings.
-5. Run Notebook 04 on the full manifest using the validated storage policy.
-6. Run Notebook 05 against the full preprocessed manifest and verify source-level split integrity, eligible sample counts, normalization statistics, and DataLoader outputs.
-7. Proceed to full training and held-out evaluation only after the full-data loader checks pass.
+1. Unblock and run Notebook 07.5: create `conf/train_image_only.yaml`, point its `run_model` import at `colorengarde.models.registry` (or add a `models/dispatch.py` re-export), then train the image-only baseline.
+2. Migrate Notebook 09 onto `conf/` + `FiveKTrainer` so both variants share one code path before any re-run.
+3. Start the full download (`python src/scripts/download_fivek_full.py`). This is the only remaining input gate.
+4. Re-run Notebook 03 against the full file inventory and audit eligible counts per expert.
+5. Update Notebook 04 paths and validate the 1024/1536 maximum-dimension 16-bit storage policy on the pilot before preprocessing 5,000 sources at full resolution.
+6. Re-run Notebooks 05 and 08 against the full preprocessed manifest, keeping source-level splits intact and normalization fitted on training rows only.
+7. Only then run the full-scale comparison (08 vs 07.5, and 09 if still of interest) on the real 3,500 / 500 / 1,000 split.
 
 ### Deferred extensions
 
-Semantic context using a pretrained segmentation model such as SegFormer remains a possible later extension. It should be considered only after the preference- and expert-conditioned baseline has been trained and evaluated on the full dataset. The immediate priority is to scale the validated pilot data pipeline, not to add another model component.
+- Full-resolution tiled inference with seam-safe blending (the current path resizes to `maximum_image_dimension`).
+- A broader control schema (Highlights, Whites, Blacks, curves, local masks) — only after an explicit audit justifies each field and the conditioning baseline is understood.
+- Scene-metadata conditioning as a separate ablation, not a default input.
 
-**Current milestone:** Generate the full-catalog record-level metadata and obtain the complete DNG/TIFF dataset, then integrate both through Notebook 03.
+**Current milestone:** implement the image-only baseline, then clear the full-download and storage-policy gates so the same experiment can be repeated at 5,000-source scale.
