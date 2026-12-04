@@ -256,36 +256,50 @@ The notebook still defines `DoubleConv`, `FiLM`, and `ConditionedUNet` inline; t
 
 **Status:** Implemented and executed. Kept as the architecture/smoke-test notebook.
 
-## Notebook 07.5 — Image-only baseline (in progress)
+## Notebook 07.5 — Image-only baseline (complete on the available subset)
 
-**File:** `07.5_image_only_baseline_training.ipynb` (43 cells, drafted)
+**File:** `07.5_image_only_baseline_training.ipynb`
 **Implementation plan:** `docs/misc/07_5_image_only_baseline_implementation.md` (git-ignored)
+**Config:** `conf/train_image_only.yaml`
+**W&B run:** https://forge.coreweave.com/wandb/joshuardh-mindanao-state-university/color-engarde/runs/fz4smztr
 
 **Purpose:** the mandatory conditioning ablation from AGENTS §6.7 — train \(g_\phi(X)\) with no preference vector and no expert ID, on the *same* 614 / 158 / 194 records and the same schedule as Notebook 08, then compare held-out masked L1 and PSNR.
 
 Why it exists: five renditions share one input image, so an unconditional model can learn the marginal across experts. Without this baseline, Notebook 08's numbers cannot be attributed to conditioning.
 
-Already implemented in `src/` (uncommitted at the time of writing):
+Implemented as a package driver, like Notebook 08:
 
-- `colorengarde.models.unet.ImageOnlyUNet` — plain U-Net, `architecture_name = "image_only_unet"`, `accepts_conditions = False`; `ConditionedUNet` and `SemanticConditionedUNet` gained the matching attributes.
-- `colorengarde.models.registry` — `image_only_unet` in `MODEL_REGISTRY`, plus `run_model(model, image, preferences, expert_ids)`, the single forward entry point that drops the condition arguments for image-only models.
-- `FiveKTrainer` calls `run_model`, and checkpoints store `getattr(model, "architecture_name", config.architecture)` instead of the hard-coded `conditioned_unet_film`.
-- `TrainingConfig.architecture` (`Literal[...]`, default `conditioned_unet_film`), so the YAML can select the architecture.
-- `models/package` and `inference/predictor` extended so an image-only package can still be loaded and graded.
+- `colorengarde.models.unet.ImageOnlyUNet` — plain U-Net, `architecture_name = "image_only_unet"`, `accepts_conditions = False`, `forward(self, image)` only.
+- `colorengarde.models.registry.run_model(model, image, preferences, expert_ids)` — one forward entry point; it drops the condition arguments for image-only models. `FiveKTrainer` and `ColorGrader` both use it.
+- Checkpoints store the model's own `architecture_name`; `load_model_package` builds the right class (no `preference_dim`/`condition_dim` kwargs for the plain U-Net).
+- Hyperparameters, seed, patience and W&B settings come from `conf/train_image_only.yaml`; artifacts stay under `outputs/experiments/notebook07_5_image_only_baseline/`.
 
-Design constraints that make the comparison valid:
+### Result (available subset)
 
-- All five expert renditions stay in training. Filtering to one expert would change the target distribution and invalidate the comparison with Notebook 08.
-- Capacity gap reported up front: 1,942,611 (plain) vs 2,041,139 (conditioned) trainable parameters at `base_channels: 16` — 4.9–5.1% in the conditioned model's favour, so a tie or a win for the image-only model is a safe result and a sub-5% win for the conditioned model is not.
-- Pre-training diagnostic: per-source dispersion of the five targets around their mean. It bounds what any unconditional model can achieve and makes the eventual Δ interpretable.
+| Quantity | Value |
+| --- | ---: |
+| Trainable parameters | 1,942,611 (conditioned: 2,041,139 → ratio 1.0507) |
+| Records (train / val / test) | 614 / 158 / 194 |
+| Sources (train / val / test) | 126 / 32 / 40 |
+| Epochs | 41 run of 60 requested (early stop, patience 12) |
+| Best epoch | 29 |
+| Best validation masked L1 | 0.090592 |
+| **Test masked L1** | **0.112792** |
+| **Test masked PSNR** | **17.8489 dB** |
+| Seeds | 1 |
 
-What still blocks the first run:
+### Comparison with Notebook 08
 
-1. `conf/train_image_only.yaml` does not exist yet, and the notebook defaults to it.
-2. The notebook imports `from colorengarde.models.dispatch import run_model`, but the helper currently lives in `colorengarde.models.registry`; the last recorded execution of its import cell fails with `ModuleNotFoundError: No module named 'colorengarde.models.dispatch'`.
-3. No training run and no artifacts under `outputs/experiments/` yet.
+| Metric | 08 (P, E) | 07.5 (X only) | Δ (07.5 − 08) |
+| --- | ---: | ---: | ---: |
+| Test masked L1 | 0.084386 | 0.112792 | **+0.028406** |
+| Test masked PSNR | 20.0388 dB | 17.8489 dB | **−2.1899 dB** |
 
-**Status:** In progress. No measurement to report.
+Reading: on this split, removing the preference vector and expert identity costs about 0.028 masked L1 (~34% relative) and 2.2 dB. The conditioned model is also given the larger capacity, and both runs use a single seed, so the honest summary is *"conditioning helps on the 200-source subset with a 5% capacity advantage and one seed"* — not a general claim. Notebook 09 shows the semantic variant is worse still, so the ordering is 08 < 09 in test error, both conditioned.
+
+The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also selectable in the Gradio UI as **Image-only baseline** (`--image-only-checkpoint`): the Develop sliders are disabled, one rendition is generated, and the comparison viewer hides the A–E chips.
+
+**Status:** Complete for the available subset; artifacts and W&B run recorded. Generalization is still untested (pilot-scale data).
 
 ## Notebook 08 — Conditioned Full Training, Selection, and Held-out Evaluation
 
@@ -391,7 +405,7 @@ Added after the notebooks were first written; new experiments should use it inst
 | 7 | Notebook 05 | Dataset and DataLoaders | Done for subset; package version in use |
 | 8 | Notebook 06 | Color-pipeline diagnostics | Partially completed |
 | 9 | Notebook 07 | U-Net smoke / overfit checks | Completed |
-| 10 | Notebook 07.5 | Image-only baseline (ablation) | **In progress** — model, registry dispatch, trainer and package support landed; notebook draft blocked on `conf/train_image_only.yaml` and a `run_model` import mismatch |
+| 10 | Notebook 07.5 | Image-only baseline (ablation) | **Completed on subset** (test L1 0.1128 vs 0.0844 conditioned) |
 | 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0844) |
 | 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Completed |
 | 13 | Notebook 09 | Semantic-conditioned variant | Completed on subset; worse than 08 |
@@ -400,7 +414,7 @@ Added after the notebooks were first written; new experiments should use it inst
 
 ### Immediate next tasks
 
-1. Unblock and run Notebook 07.5: create `conf/train_image_only.yaml`, point its `run_model` import at `colorengarde.models.registry` (or add a `models/dispatch.py` re-export), then train the image-only baseline.
+1. Record the 08-vs-07.5 comparison (test masked L1 0.0844 conditioned vs 0.1128 image-only) in the experiment write-up, and re-run both with a second seed if the budget allows before treating the gap as settled.
 2. Migrate Notebook 09 onto `conf/` + `FiveKTrainer` so both variants share one code path before any re-run.
 3. Start the full download (`python src/scripts/download_fivek_full.py`). This is the only remaining input gate.
 4. Re-run Notebook 03 against the full file inventory and audit eligible counts per expert.

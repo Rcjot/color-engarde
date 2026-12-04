@@ -345,16 +345,28 @@ To expose both model variants in a model selector, also provide the semantic pac
 colorengarde-ui --checkpoint outputs/best_model_package.pt --semantic-checkpoint outputs/checkpoints/best_semantic_model_package.pt
 ```
 
+To add the image-only baseline (Notebook 07.5) to the selector as well:
+
+```powershell
+colorengarde-ui `
+  --checkpoint outputs/checkpoints/best_model_package.pt `
+  --image-only-checkpoint outputs/checkpoints/best_image_only_model.pt
+```
+
 Or through Python:
 
 ```powershell
 python -m colorengarde.ui.gradio_app --checkpoint outputs/best_checkpoint.pt --semantic-checkpoint outputs/checkpoints/best_semantic_model_package.pt
 ```
 
+At least one checkpoint must be supplied. A package whose `architecture_name` is
+`image_only_unet` is always labelled **Image-only baseline**, even if it is passed via
+`--checkpoint`.
+
 The UI accepts:
 
 - an RGB image;
-- a standard or semantic model package (when both checkpoints are supplied);
+- a standard, semantic, or image-only model package (any of the three checkpoints);
 - Exposure;
 - Contrast;
 - Temperature;
@@ -370,6 +382,13 @@ frozen SegFormer branch, with the largest segments labeled by class name and are
 share. That panel describes the pretrained segmenter's view of the photograph; it
 is not FiveK ground truth and does not show which regions the enhancement model
 edits.
+
+Selecting the **image-only baseline** changes the interface deliberately: that model has
+no preference or expert inputs, so the Develop sliders are disabled, the button becomes
+"Generate rendition", and one image is produced instead of five. The comparison viewer
+then shows that single rendition with the A–E chips hidden and a matching tag, and the
+status line states that those controls had no effect. The sliders re-enable as soon as a
+conditioned model is selected again.
 
 The UI starts only as designed by the available checkpoints and dependencies. Missing checkpoints are reported without silently inventing model weights.
 

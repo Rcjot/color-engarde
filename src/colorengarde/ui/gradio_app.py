@@ -8,6 +8,7 @@ chips or the arrow keys).
 from __future__ import annotations
 
 import base64
+import html
 import io
 import logging
 from pathlib import Path
@@ -16,6 +17,20 @@ import numpy as np
 from PIL import Image as PILImage
 
 EXPERT_LABELS = ["A", "B", "C", "D", "E"]
+
+# Packages whose model never receives preferences or an expert ID (the image-only
+# baseline from Notebook 07.5). Such a model produces one rendition, not five, and
+# the sliders/expert selector are meaningless for it.
+IMAGE_ONLY_LABEL = "Image-only baseline"
+IMAGE_ONLY_SLIDER_NOTE = (
+    "**Disabled for the image-only baseline.** This model receives only the photograph: "
+    "preferences and expert identity are not inputs, so changing them cannot change the "
+    "output."
+)
+IMAGE_ONLY_RESULT_NOTE = (
+    "Generated one rendition with the image-only baseline. It ignores the Develop "
+    "preferences and the expert profile, so those controls had no effect."
+)
 
 # Longest side of the images embedded for the comparison viewer. Keeps the page
 # payload reasonable for very large photographs while still allowing deep zoom.
@@ -131,8 +146,13 @@ def _jpeg_data_url(pil: PILImage.Image) -> str:
 _EMPTY_PAYLOAD = '<div class="ceg-payload" data-ceg-payload hidden></div>'
 
 
-def _lightbox_payload_html(original, expert_outputs) -> str:
-    """Hidden element carrying size-matched original/expert images for the viewer."""
+def _lightbox_payload_html(original, expert_outputs, single: bool = False, label: str | None = None) -> str:
+    """Hidden element carrying size-matched original/expert images for the viewer.
+
+    ``single`` marks a model that produces one rendition (image-only baseline): the
+    payload then exposes only ``data-src-a`` plus ``data-ceg-single="1"`` so the
+    viewer hides the A–E chips and shows the correct tag.
+    """
     if original is None:
         return _EMPTY_PAYLOAD
     original_pil = _to_rgb_pil(original)
@@ -146,9 +166,17 @@ def _lightbox_payload_html(original, expert_outputs) -> str:
         return pil
 
     attrs = [f' data-original="{_jpeg_data_url(prepare(original_pil))}"']
-    for label, output in zip(EXPERT_LABELS, expert_outputs):
+    if single:
+        output = next((item for item in expert_outputs if item is not None), None)
         if output is not None:
-            attrs.append(f' data-src-{label.lower()}="{_jpeg_data_url(prepare(output))}"')
+            attrs.append(f' data-src-a="{_jpeg_data_url(prepare(output))}"')
+            attrs.append(' data-ceg-single="1"')
+            attrs.append(f' data-ceg-label="{html.escape(label or IMAGE_ONLY_LABEL)}"')
+        return f'<div class="ceg-payload" data-ceg-payload{"".join(attrs)} hidden></div>'
+
+    for expert, output in zip(EXPERT_LABELS, expert_outputs):
+        if output is not None:
+            attrs.append(f' data-src-{expert.lower()}="{_jpeg_data_url(prepare(output))}"')
     return f'<div class="ceg-payload" data-ceg-payload{"".join(attrs)} hidden></div>'
 
 
@@ -159,8 +187,17 @@ def _preferences_from_values(values) -> dict:
     return dict(zip(PREFERENCE_KEYS, values))
 
 
+def _is_conditional(predictor) -> bool:
+    """True when the loaded model consumes preferences and expert identity."""
+    return bool(getattr(getattr(predictor, "model", None), "accepts_conditions", True))
+
+
 def color_grade_all_experts(image, preferences, predictor=None):
     """Generate one rendition for every supported expert profile.
+
+    Image-only packages produce a single rendition: their model has no condition
+    inputs, so five expert passes would be five identical images with misleading
+    captions.
 
     Returns ``(gallery, status)`` where ``gallery`` holds ``(rgb, caption)`` pairs.
     """
@@ -168,6 +205,14 @@ def color_grade_all_experts(image, preferences, predictor=None):
         raise RuntimeError("A checkpoint-backed predictor is required")
     if image is None:
         return [], "Upload an image first."
+
+    if not _is_conditional(predictor):
+        try:
+            output = predictor.predict(image, preferences, EXPERT_LABELS[0])
+        except Exception as exc:  # noqa: BLE001 - surface failures in the UI
+            return [], f"Validation error for the image-only baseline: {exc}"
+        return [(output, IMAGE_ONLY_LABEL)], IMAGE_ONLY_RESULT_NOTE
+
     gallery = []
     for expert in EXPERT_LABELS:
         try:
@@ -181,7 +226,18 @@ def color_grade_all_experts(image, preferences, predictor=None):
 # --------------------------------------------------------------------------- #
 # UI
 # --------------------------------------------------------------------------- #
-def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path | None = None):
+def build_ui(
+    checkpoint_path: str | Path | None,
+    semantic_checkpoint_path: str | Path | None = None,
+    image_only_checkpoint_path: str | Path | None = None,
+):
+    """Build the Gradio interface.
+
+    Any of the three checkpoints may be omitted. ``image_only_checkpoint_path``
+    selects the Notebook 07.5 baseline: when it is the active model the Develop
+    sliders are disabled and a single rendition is generated, because that model
+    has no preference or expert inputs.
+    """
     try:
         import gradio as gr
     except ImportError as exc:
@@ -201,16 +257,21 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
             return
         path = Path(path)
         try:
-            model_options[label] = ColorGrader(path)
-            _LOGGER.info("Loaded %s model from %s", label, path)
+            predictor = ColorGrader(path)
         except Exception as exc:  # noqa: BLE001 - a broken checkpoint must not crash the UI
             failures.append(f"**{label} checkpoint unavailable:** {exc}")
+            return
+        # Never advertise an image-only package under a conditioned label.
+        resolved = label if _is_conditional(predictor) else IMAGE_ONLY_LABEL
+        model_options[resolved] = predictor
+        _LOGGER.info("Loaded %s model from %s", resolved, path)
 
     add_model("Standard", checkpoint_path)
     add_model("Semantic", semantic_checkpoint_path)
+    add_model(IMAGE_ONLY_LABEL, image_only_checkpoint_path)
 
     if model_options:
-        default_model = next(iter(model_options))
+        default_model = "Standard" if "Standard" in model_options else next(iter(model_options))
     else:
         default_model = None
         failures.append(
@@ -228,18 +289,43 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
     if semantic_predictor is None:
         failures.append(_SEMANTIC_MISSING_NOTE)
     notice = "\n\n".join(failures)
+    initial_conditional = (
+        True if default_model is None else _is_conditional(model_options[default_model])
+    )
+
+    def update_conditioning_controls(model_name):
+        """Enable/disable the conditioning controls for the selected model."""
+        predictor = model_options.get(model_name)
+        conditional = True if predictor is None else _is_conditional(predictor)
+        return (
+            *[gr.update(interactive=conditional) for _ in PREFERENCE_KEYS],
+            "" if conditional else IMAGE_ONLY_SLIDER_NOTE,
+            gr.update(label=(
+                "Expert renditions (A–E)" if conditional else "Image-only baseline rendition"
+            )),
+            gr.update(value=(
+                "Generate all expert renditions" if conditional else "Generate rendition"
+            )),
+        )
 
     def generate_callback(model_name, image, *values):
         predictor = model_options.get(model_name)
         if predictor is None:
             return [], _EMPTY_PAYLOAD, "No model checkpoint is loaded."
+        conditional = _is_conditional(predictor)
         gallery, status = color_grade_all_experts(
             image, _preferences_from_values(values), predictor=predictor,
         )
-        if len(gallery) != len(EXPERT_LABELS):
+        expected = len(EXPERT_LABELS) if conditional else 1
+        if len(gallery) != expected:
             return gallery, _EMPTY_PAYLOAD, status
         try:
-            payload = _lightbox_payload_html(image, [output for output, _ in gallery])
+            payload = _lightbox_payload_html(
+                image,
+                [output for output, _ in gallery],
+                single=not conditional,
+                label=gallery[0][1] if gallery else None,
+            )
         except Exception as exc:  # noqa: BLE001 - the gallery is still useful without the viewer
             _LOGGER.exception("Could not prepare comparison viewer")
             return gallery, _EMPTY_PAYLOAD, f"{status} (Comparison viewer unavailable: {exc})"
@@ -273,7 +359,9 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
         gr.Markdown(
             "# FiveK Conditional Photo Enhancement\n\n"
             "Upload a photograph and set the requested Develop preferences. Generation "
-            "always produces all five expert renditions (A–E) side by side.",
+            "produces all five expert renditions (A–E) side by side. Selecting the "
+            "image-only baseline produces a single rendition instead, because that model "
+            "receives neither preferences nor an expert profile.",
             elem_id="app-header",
         )
         if notice:
@@ -311,6 +399,10 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
                 "Absolute Lightroom Develop values, in the same order and units as "
                 "the training records."
             )
+            preferences_note = gr.Markdown(
+                "" if initial_conditional else IMAGE_ONLY_SLIDER_NOTE,
+                elem_classes=["semantic-note"],
+            )
             for row_controls in (PREFERENCE_CONTROLS[:4], PREFERENCE_CONTROLS[4:]):
                 with gr.Row():
                     for control in row_controls:
@@ -321,10 +413,15 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
                             value=control["value"],
                             label=control["label"],
                             scale=1,
+                            interactive=initial_conditional,
                         )
 
         with gr.Row():
-            run = gr.Button("Generate all expert renditions", variant="primary", scale=2)
+            run = gr.Button(
+                "Generate all expert renditions" if initial_conditional else "Generate rendition",
+                variant="primary",
+                scale=2,
+            )
             status = gr.Textbox(
                 value="",
                 interactive=False,
@@ -336,7 +433,10 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
         # Compact 5-up strip. Built-in preview is off so a click opens our
         # before/after viewer instead.
         expert_gallery = gr.Gallery(
-            label="Expert renditions (A–E)",
+            label=(
+                "Expert renditions (A–E)" if initial_conditional
+                else "Image-only baseline rendition"
+            ),
             elem_id="expert-gallery",
             columns=5,
             rows=1,
@@ -369,6 +469,11 @@ def build_ui(checkpoint_path: str | Path, semantic_checkpoint_path: str | Path |
             generate_callback,
             [model_selector, image] + slider_components,
             [expert_gallery, payload_mount, status],
+        )
+        model_selector.change(
+            update_conditioning_controls,
+            [model_selector],
+            slider_components + [preferences_note, expert_gallery, run],
         )
         expert_gallery.select(
             select_callback,
@@ -435,7 +540,9 @@ _LIGHTBOX_HEAD = r"""
     if (!src) return;
     expert = letter;
     expertImg.src = src;
-    tag.textContent = 'Expert ' + letter;
+    tag.textContent = p.dataset.cegSingle === '1'
+      ? (p.dataset.cegLabel || 'Baseline')
+      : 'Expert ' + letter;
     EXPERTS.forEach(function (l) { chips[l].classList.toggle('active', l === letter); });
   }
   function step(delta) {
@@ -543,7 +650,11 @@ _LIGHTBOX_HEAD = r"""
     var i = Number(index);
     var letter = EXPERTS[Number.isFinite(i) && i >= 0 && i < EXPERTS.length ? i : 0];
     if (origImg.getAttribute('src') !== p.dataset.original) origImg.src = p.dataset.original;
-    EXPERTS.forEach(function (l) { chips[l].disabled = !p.dataset['src' + l]; });
+    var single = p.dataset.cegSingle === '1';
+    EXPERTS.forEach(function (l) {
+      chips[l].style.display = single ? 'none' : '';
+      chips[l].disabled = !p.dataset['src' + l];
+    });
     root.classList.add('open');
     root.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
@@ -570,13 +681,27 @@ def main():
     import gradio as gr
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--semantic-checkpoint")
+    parser.add_argument("--checkpoint", help="Conditioned model package")
+    parser.add_argument("--semantic-checkpoint", help="Semantic-conditioned model package")
+    parser.add_argument(
+        "--image-only-checkpoint",
+        help=(
+            "Image-only baseline package (Notebook 07.5). It has no preference or expert "
+            "inputs: selecting it disables the sliders and produces one rendition."
+        ),
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
+    if not (args.checkpoint or args.semantic_checkpoint or args.image_only_checkpoint):
+        parser.error(
+            "provide at least one of --checkpoint, --semantic-checkpoint, "
+            "--image-only-checkpoint"
+        )
     # Gradio 6 applies presentation (theme/css/head) at launch time, not on Blocks.
-    build_ui(args.checkpoint, args.semantic_checkpoint).launch(
+    build_ui(
+        args.checkpoint, args.semantic_checkpoint, args.image_only_checkpoint
+    ).launch(
         server_name=args.host,
         server_port=args.port,
         theme=gr.themes.Soft(primary_hue="indigo"),
