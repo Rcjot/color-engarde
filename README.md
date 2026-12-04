@@ -280,22 +280,29 @@ JPEG/PNG inputs are ordinary RGB images. They are not equivalent to raw DNG inpu
 
 ## Gradio UI
 
-Launch the UI from an installed checkpoint:
+Launch the UI with the standard checkpoint:
 
 ```powershell
 colorengarde-ui --checkpoint outputs/best_checkpoint.pt --host 127.0.0.1 --port 7860
 ```
 
+To expose both model variants in a model selector, also provide the semantic package:
+
+```powershell
+colorengarde-ui --checkpoint outputs/best_model_package.pt --semantic-checkpoint outputs/checkpoints/best_semantic_model_package.pt
+```
+
 Or through Python:
 
 ```powershell
-python -m colorengarde.ui.gradio_app --checkpoint outputs/best_checkpoint.pt
+python -m colorengarde.ui.gradio_app --checkpoint outputs/best_checkpoint.pt --semantic-checkpoint outputs/checkpoints/best_semantic_model_package.pt
 ```
 
 The UI accepts:
 
 - an RGB image;
-- expert profile A-E;
+- a standard or semantic model package (when both checkpoints are supplied);
+- expert profile A-E, or all expert profiles A-E at once;
 - Exposure;
 - Contrast;
 - Temperature;
@@ -304,7 +311,7 @@ The UI accepts:
 - Vibrance;
 - Saturation.
 
-The UI starts only as designed by the installed checkpoint and dependencies. Missing checkpoints are reported without silently inventing model weights.
+The UI starts only as designed by the available checkpoints and dependencies. Missing checkpoints are reported without silently inventing model weights.
 
 ## CLI entry points
 
