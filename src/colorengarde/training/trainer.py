@@ -29,7 +29,8 @@ class TrainingConfig:
     seed: int = 42
     num_workers: int = 0
     max_train_batches: int | None = None
-
+# TODO: Match tracers hyperparams definition
+# TODO: integrate wandb
 
 class FiveKTrainer:
     def __init__(self, model, optimizer, train_loader, validation_loader, device, config, output_dir):

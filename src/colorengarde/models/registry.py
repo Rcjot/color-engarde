@@ -12,6 +12,7 @@ MODEL_REGISTRY: dict[str, Type[nn.Module]] = {
     "conditioned_unet_film": ConditionedUNet,
     "semantic_conditioned_unet": SemanticConditionedUNet,
 }
+# TODO: 
 
 
 def get_model_class(name: str) -> Type[nn.Module]:
