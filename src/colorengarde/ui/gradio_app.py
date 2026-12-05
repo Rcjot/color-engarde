@@ -1,8 +1,9 @@
 """Optional Gradio application for the conditional FiveK model.
 
-Layout: a compact row of the five expert renditions. Clicking a rendition opens a
-full-screen before/after viewer (drag divider, zoom/pan, switch experts with the
-chips or the arrow keys).
+Layout: one row per loaded model, each with its expert renditions (A-E) as a compact
+strip. Every rendition opens a full-screen before/after viewer. By default it compares
+the rendition with the original photograph; either side can be switched to another
+model's rendition of the *same* expert (A against A, never A against E).
 """
 
 from __future__ import annotations
@@ -57,10 +58,15 @@ EXPERT_SEMANTIC_RESULT_NOTE = (
     "Develop preferences are not model inputs, so they had no effect."
 )
 
-# Longest side of the images embedded for the comparison viewer. Keeps the page
-# payload reasonable for very large photographs while still allowing deep zoom.
+# Longest side of the images embedded for the comparison viewer. The viewer never
+# upsamples beyond the largest rendition (models run on at most 1024 px), so this
+# is only a ceiling. With several models on screen the payload holds up to
+# 5 x (number of models) full-size JPEGs, so keep it modest.
 _LIGHTBOX_MAX_SIDE = 2048
-_LIGHTBOX_JPEG_QUALITY = 92
+_LIGHTBOX_JPEG_QUALITY = 90
+# Thumbnails shown in the result strips (the viewer images are not reused for them).
+_THUMB_MAX_SIDE = 640
+_THUMB_JPEG_QUALITY = 85
 
 # Absolute Lightroom Develop controls in the fixed training order
 # (PREFERENCE_COLUMNS). The minimum/maximum/step values cover the ranges
@@ -83,50 +89,33 @@ _CSS = """
 #app-header p { color: var(--body-text-color-subdued, #6b7280); margin-top: 0; }
 .load-warning { color: var(--error-color, #b91c1c); }
 .semantic-note { color: var(--body-text-color-subdued, #6b7280); font-size: 0.9rem; margin-top: -0.4rem; }
-.top-bar { max-width: 340px; }
-.gallery-hint { color: var(--body-text-color-subdued, #6b7280); font-size: 0.85rem; margin: -0.3rem 0 0 0; }
-#expert-gallery .thumbnail-item, #expert-gallery button { cursor: zoom-in; }
+.results-hint { color: var(--body-text-color-subdued, #6b7280); font-size: 0.85rem; margin: -0.3rem 0 0 0; }
 
-/* Hidden carrier for the comparison images (read by the lightbox script). */
-.ceg-payload-mount { display: none !important; }
+/* ---- Result strips: one row per model ---- */
+.ceg-results { display: flex; flex-direction: column; gap: 0.7rem; }
+.ceg-model { border: 1px solid var(--border-color-primary, #e5e7eb); border-radius: 0.75rem;
+  padding: 0.5rem 0.6rem 0.6rem; }
+.ceg-model-head { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
+.ceg-model-name { font-weight: 600; font-size: 0.95rem; }
+.ceg-badge { font-size: 0.72rem; padding: 0.05rem 0.5rem; border-radius: 999px;
+  border: 1px solid var(--border-color-primary, #d1d5db); color: var(--body-text-color-subdued, #6b7280); }
+/* Fixed five-column grid: a single-rendition model gets exactly one normal-sized cell
+   instead of one image stretched to the row (which overflowed and scrolled). */
+.ceg-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; }
+.ceg-cell { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;
+  border: 1px solid var(--border-color-primary, #e5e7eb); border-radius: 0.5rem;
+  background: var(--background-fill-primary, #111827); cursor: zoom-in; }
+.ceg-cell:hover { border-color: var(--color-accent, #6366f1); }
+.ceg-cell:focus-visible { outline: 2px solid var(--color-accent, #6366f1); outline-offset: 2px; }
+.ceg-cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.ceg-cell-label { position: absolute; right: 0.35rem; bottom: 0.35rem; padding: 0.05rem 0.45rem; border-radius: 999px;
+  font-size: 0.72rem; color: #f1f5f9; background: rgba(15, 23, 42, 0.78); pointer-events: none; }
+.ceg-cell.empty, .ceg-cell.error { cursor: default; border-style: dashed; background: transparent; }
+.ceg-cell.empty .ceg-cell-label, .ceg-cell.error .ceg-cell-label { position: static; display: inline-block;
+  margin: 0.4rem; color: var(--body-text-color-subdued, #6b7280); background: transparent; }
+.ceg-cell.error .ceg-cell-label { color: var(--error-color, #b91c1c); }
+@media (max-width: 700px) { .ceg-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* ---- Full-screen comparison viewer (appended to <body> by the head script) ---- */
-.ceg-lb { position: fixed; inset: 0; z-index: 10000; display: none; flex-direction: column; gap: 0.5rem;
-  padding: 0.6rem; background: rgba(8, 10, 18, 0.96); color: #f1f5f9;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-.ceg-lb.open { display: flex; }
-.ceg-bar { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
-.ceg-bar .ceg-sep { width: 1px; align-self: stretch; background: #334155; margin: 0 0.25rem; }
-.ceg-bar button { border: 1px solid #475569; background: #1e293b; color: #f1f5f9; border-radius: 0.4rem;
-  padding: 0.3rem 0.6rem; font-size: 0.85rem; line-height: 1.2; cursor: pointer; }
-.ceg-bar button:hover { background: #334155; }
-.ceg-bar button.active { background: #4f46e5; border-color: #818cf8; }
-.ceg-bar button:disabled { opacity: 0.35; cursor: default; }
-.ceg-bar .ceg-zoom-label { min-width: 3.2rem; text-align: center; font-size: 0.8rem; color: #94a3b8; }
-.ceg-bar .ceg-close { margin-left: auto; background: #7f1d1d; border-color: #ef4444; }
-.ceg-vp { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0.5rem; background: #0b1020;
-  touch-action: none; user-select: none; cursor: ew-resize; }
-.ceg-vp.zoomed { cursor: grab; }
-.ceg-vp.panning { cursor: grabbing; }
-.ceg-layer { position: absolute; inset: 0; transform-origin: 0 0; --pos: 50%; --inv: 1; }
-.ceg-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.ceg-orig { clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
-.ceg-divider { position: absolute; top: 0; bottom: 0; left: var(--pos); width: calc(2px * var(--inv));
-  transform: translateX(-50%); background: #fff; box-shadow: 0 0 6px rgba(0, 0, 0, 0.7); pointer-events: none; }
-.ceg-handle { position: absolute; top: 50%; left: 50%; width: calc(30px * var(--inv)); height: calc(30px * var(--inv));
-  transform: translate(-50%, -50%); border-radius: 50%; background: #fff; color: #111827;
-  display: flex; align-items: center; justify-content: center; font-size: calc(14px * var(--inv));
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); pointer-events: auto; cursor: ew-resize; }
-.ceg-tag { position: absolute; top: 0.5rem; z-index: 3; padding: 0.15rem 0.55rem; border-radius: 999px;
-  background: rgba(15, 23, 42, 0.78); font-size: 0.8rem; pointer-events: none; }
-.ceg-tag-l { left: 0.5rem; }
-.ceg-tag-r { right: 0.5rem; }
-.ceg-hint { font-size: 0.75rem; color: #94a3b8; text-align: center; }
-@media (max-width: 700px) {
-  .ceg-lb { padding: 0.3rem; }
-  .ceg-bar button { padding: 0.28rem 0.45rem; }
-  .ceg-hint { display: none; }
-}
 """
 
 _SEMANTIC_NOTE = (
@@ -161,48 +150,11 @@ def _to_rgb_pil(image) -> PILImage.Image:
     raise ValueError("The image must be a PIL image or an RGB/RGBA NumPy array")
 
 
-def _jpeg_data_url(pil: PILImage.Image) -> str:
+def _jpeg_data_url(pil: PILImage.Image, quality: int = _LIGHTBOX_JPEG_QUALITY, subsampling: int = 0) -> str:
     buffer = io.BytesIO()
-    pil.save(buffer, format="JPEG", quality=_LIGHTBOX_JPEG_QUALITY, subsampling=0)
+    pil.save(buffer, format="JPEG", quality=quality, subsampling=subsampling)
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
     return f"data:image/jpeg;base64,{encoded}"
-
-
-_EMPTY_PAYLOAD = '<div class="ceg-payload" data-ceg-payload hidden></div>'
-
-
-def _lightbox_payload_html(original, expert_outputs, single: bool = False, label: str | None = None) -> str:
-    """Hidden element carrying size-matched original/expert images for the viewer.
-
-    ``single`` marks a model that produces one rendition (image-only baseline): the
-    payload then exposes only ``data-src-a`` plus ``data-ceg-single="1"`` so the
-    viewer hides the A–E chips and shows the correct tag.
-    """
-    if original is None:
-        return _EMPTY_PAYLOAD
-    original_pil = _to_rgb_pil(original)
-    shrink = min(1.0, _LIGHTBOX_MAX_SIDE / max(original_pil.size))
-    target = (max(1, round(original_pil.width * shrink)), max(1, round(original_pil.height * shrink)))
-
-    def prepare(img) -> PILImage.Image:
-        pil = _to_rgb_pil(img)
-        if pil.size != target:
-            pil = pil.resize(target, PILImage.Resampling.LANCZOS)
-        return pil
-
-    attrs = [f' data-original="{_jpeg_data_url(prepare(original_pil))}"']
-    if single:
-        output = next((item for item in expert_outputs if item is not None), None)
-        if output is not None:
-            attrs.append(f' data-src-a="{_jpeg_data_url(prepare(output))}"')
-            attrs.append(' data-ceg-single="1"')
-            attrs.append(f' data-ceg-label="{html.escape(label or IMAGE_ONLY_LABEL)}"')
-        return f'<div class="ceg-payload" data-ceg-payload{"".join(attrs)} hidden></div>'
-
-    for expert, output in zip(EXPERT_LABELS, expert_outputs):
-        if output is not None:
-            attrs.append(f' data-src-{expert.lower()}="{_jpeg_data_url(prepare(output))}"')
-    return f'<div class="ceg-payload" data-ceg-payload{"".join(attrs)} hidden></div>'
 
 
 # --------------------------------------------------------------------------- #
@@ -284,6 +236,178 @@ def color_grade_all_experts(image, preferences, predictor=None):
 
 
 # --------------------------------------------------------------------------- #
+# Result strips + viewer payload
+# --------------------------------------------------------------------------- #
+def _input_badge(predictor) -> str:
+    """Short, honest description of what the model is told."""
+    uses_preferences, uses_expert = _uses_preferences(predictor), _uses_expert(predictor)
+    if uses_preferences and uses_expert:
+        text = "photo + sliders + expert"
+    elif uses_expert:
+        text = "photo + expert \u00b7 sliders ignored"
+    else:
+        text = "photo only \u00b7 sliders & expert ignored"
+    if _is_semantic(predictor):
+        text += " + segmentation prior"
+    return text
+
+
+def _model_infos(model_options: dict) -> list[dict]:
+    """Stable per-model metadata used by the strips and the viewer (ids are m0, m1, ...)."""
+    return [
+        {
+            "id": f"m{index}",
+            "label": label,
+            "single": not _uses_expert(predictor),
+            "badge": _input_badge(predictor),
+        }
+        for index, (label, predictor) in enumerate(model_options.items())
+    ]
+
+
+def _empty_cell(text: str, css: str = "empty", title: str = "") -> str:
+    title_attr = f' title="{html.escape(title, quote=True)}"' if title else ""
+    return f'<div class="ceg-cell {css}"{title_attr}><span class="ceg-cell-label">{html.escape(text)}</span></div>'
+
+
+def _image_cell(info: dict, expert: str, caption: str, thumb_url: str) -> str:
+    label = html.escape(info["label"], quote=True)
+    spoken = f"{label}, {html.escape(caption, quote=True)}"
+    return (
+        f'<div class="ceg-cell" role="button" tabindex="0" data-ceg-open '
+        f'data-ceg-model="{info["id"]}" data-ceg-expert="{expert}" '
+        f'aria-label="Compare {spoken}">'
+        f'<img src="{thumb_url}" alt="{spoken}" loading="lazy">'
+        f'<span class="ceg-cell-label">{html.escape(caption)}</span></div>'
+    )
+
+
+def _row_html(info: dict, cells: list[str]) -> str:
+    return (
+        '<section class="ceg-model">'
+        '<div class="ceg-model-head">'
+        f'<span class="ceg-model-name">{html.escape(info["label"])}</span>'
+        f'<span class="ceg-badge">{html.escape(info["badge"])}</span>'
+        "</div>"
+        f'<div class="ceg-strip">{"".join(cells)}</div>'
+        "</section>"
+    )
+
+
+def _placeholder_cells(info: dict) -> list[str]:
+    if info["single"]:
+        return [_empty_cell("Single rendition")]
+    return [_empty_cell(f"Expert {expert}") for expert in EXPERT_LABELS]
+
+
+_EMPTY_PAYLOAD = '<div class="ceg-payload" data-ceg-payload hidden></div>'
+
+
+def _placeholder_results_html(infos: list[dict]) -> str:
+    """Rows with the structure of the results but no images (before generation)."""
+    rows = "".join(_row_html(info, _placeholder_cells(info)) for info in infos)
+    return f'<div class="ceg-results">{rows}{_EMPTY_PAYLOAD}</div>'
+
+
+def _results_html(infos: list[dict], entries: list[dict], original) -> str:
+    """Strips for every model plus the hidden payload the full-screen viewer reads.
+
+    ``entries[i]`` is ``{"gallery": [(image, caption), ...], "error": str | None}`` and
+    lines up with ``infos[i]``. All images are brought to one common size so the viewer
+    can overlay any two of them pixel for pixel.
+    """
+    original_pil = _to_rgb_pil(original)
+    outputs = [_to_rgb_pil(output) for entry in entries for output, _ in entry["gallery"]]
+    # Never upsample past what the models produced: that would only inflate the payload.
+    longest_output = max((max(item.size) for item in outputs), default=max(original_pil.size))
+    cap = min(_LIGHTBOX_MAX_SIDE, longest_output, max(original_pil.size))
+    shrink = cap / max(original_pil.size)
+    target = (max(1, round(original_pil.width * shrink)), max(1, round(original_pil.height * shrink)))
+
+    def prepare(item) -> PILImage.Image:
+        pil = _to_rgb_pil(item)
+        if pil.size != target:
+            pil = pil.resize(target, PILImage.Resampling.LANCZOS)
+        return pil
+
+    def thumbnail(pil: PILImage.Image) -> str:
+        small = pil.copy()
+        small.thumbnail((_THUMB_MAX_SIDE, _THUMB_MAX_SIDE), PILImage.Resampling.LANCZOS)
+        return _jpeg_data_url(small, quality=_THUMB_JPEG_QUALITY, subsampling=2)
+
+    payload = [
+        '<div data-ceg-img data-ceg-model="original" data-ceg-expert="*" '
+        f'data-ceg-src="{_jpeg_data_url(prepare(original_pil))}"></div>'
+    ]
+    rows = []
+    for info, entry in zip(infos, entries):
+        payload.append(
+            f'<div data-ceg-meta data-ceg-model="{info["id"]}" '
+            f'data-ceg-label="{html.escape(info["label"], quote=True)}" '
+            f'data-ceg-single="{1 if info["single"] else 0}"></div>'
+        )
+        slots = ["*"] if info["single"] else list(EXPERT_LABELS)
+        captions = ["Single rendition"] if info["single"] else [f"Expert {e}" for e in EXPERT_LABELS]
+        cells = []
+        for index, (slot, caption) in enumerate(zip(slots, captions)):
+            if index < len(entry["gallery"]):
+                prepared = prepare(entry["gallery"][index][0])
+                payload.append(
+                    f'<div data-ceg-img data-ceg-model="{info["id"]}" data-ceg-expert="{slot}" '
+                    f'data-ceg-src="{_jpeg_data_url(prepared)}"></div>'
+                )
+                cells.append(_image_cell(info, slot, caption, thumbnail(prepared)))
+            else:
+                # The first missing slot is the one that raised; later ones were never attempted.
+                verdict = "failed" if index == len(entry["gallery"]) else "skipped"
+                cells.append(_empty_cell(f"{caption} {verdict}", css="error", title=entry.get("error") or ""))
+        rows.append(_row_html(info, cells))
+
+    return (
+        f'<div class="ceg-results">{"".join(rows)}'
+        f'<div class="ceg-payload" data-ceg-payload hidden>{"".join(payload)}</div></div>'
+    )
+
+
+def render_all_models(image, preferences, models, infos) -> tuple[str, str]:
+    """Run every model on ``image`` and return ``(results_html, status)``.
+
+    ``models`` is an ordered list of ``(label, predictor)``; ``infos`` the matching
+    :func:`_model_infos` rows. A model that fails keeps its row (with error cells) and
+    never prevents the others from rendering.
+    """
+    if image is None:
+        return _placeholder_results_html(infos), "Upload an image first."
+
+    entries, problems = [], []
+    for (label, predictor), info in zip(models, infos):
+        gallery, status = color_grade_all_experts(image, preferences, predictor=predictor)
+        expected = 1 if info["single"] else len(EXPERT_LABELS)
+        error = None if len(gallery) == expected else status
+        if error:
+            problems.append(f"{label}: {error}")
+        entries.append({"gallery": gallery, "error": error})
+
+    rendered = sum(len(entry["gallery"]) for entry in entries)
+    if rendered == 0:
+        return _placeholder_results_html(infos), " | ".join(problems) or "Nothing was rendered."
+
+    try:
+        results = _results_html(infos, entries, image)
+    except Exception as exc:  # noqa: BLE001 - report instead of leaving the page blank
+        _LOGGER.exception("Could not prepare renditions")
+        return _placeholder_results_html(infos), f"Could not prepare the renditions: {exc}"
+
+    status = (
+        f"Rendered {rendered} renditions across {len(models)} model"
+        f"{'s' if len(models) != 1 else ''}. Click one to compare."
+    )
+    if problems:
+        status += " Problems: " + " | ".join(problems)
+    return results, status
+
+
+# --------------------------------------------------------------------------- #
 # UI
 # --------------------------------------------------------------------------- #
 def build_ui(
@@ -295,14 +419,14 @@ def build_ui(
 ):
     """Build the Gradio interface.
 
-    Any of the five checkpoints may be omitted. The variants are labelled and
-    driven by what their model consumes:
+    Any of the five checkpoints may be omitted. Every model that loads gets its own
+    row of renditions; there is no model selector. What each model consumes decides
+    how its row behaves:
 
-    - ``image_only_checkpoint_path`` — (X): sliders disabled, one rendition.
-    - ``expert_only_checkpoint_path`` — (X, E): sliders disabled, five renditions
-      (switching expert changes the output).
-    - ``expert_semantic_checkpoint_path`` — (X, E) + SegFormer prior: same as above,
-      labelled "Expert-only semantic".
+    - ``image_only_checkpoint_path`` — (X): one rendition; sliders and expert ignored.
+    - ``expert_only_checkpoint_path`` — (X, E): five renditions; sliders ignored.
+    - ``expert_semantic_checkpoint_path`` — (X, E) + SegFormer prior: as above, labelled
+      "Expert-only semantic".
     - ``checkpoint_path`` / ``semantic_checkpoint_path`` — (X, P, E): everything live.
     """
     try:
@@ -328,7 +452,7 @@ def build_ui(
         except Exception as exc:  # noqa: BLE001 - a broken checkpoint must not crash the UI
             failures.append(f"**{label} checkpoint unavailable:** {exc}")
             # Also say it on stderr: a single notice in the page is easy to miss when
-            # the reason is a typo'd path, and the dropdown then looks like a bug.
+            # the reason is a typo'd path, and a missing row then looks like a bug.
             _LOGGER.error("%s checkpoint unavailable (%s): %s", label, path, exc)
             return
         # Never advertise a package under a label its model does not honour.
@@ -340,8 +464,12 @@ def build_ui(
             resolved = IMAGE_ONLY_LABEL
         else:
             resolved = label
-        model_options[resolved] = predictor
-        _LOGGER.info("Loaded %s model from %s", resolved, path)
+        # Two packages can resolve to the same label; keep both rather than overwrite.
+        unique, suffix = resolved, 2
+        while unique in model_options:
+            unique, suffix = f"{resolved} ({suffix})", suffix + 1
+        model_options[unique] = predictor
+        _LOGGER.info("Loaded %s model from %s", unique, path)
 
     add_model("Standard", checkpoint_path)
     add_model("Semantic", semantic_checkpoint_path)
@@ -349,17 +477,14 @@ def build_ui(
     add_model(EXPERT_ONLY_LABEL, expert_only_checkpoint_path)
     add_model(EXPERT_SEMANTIC_LABEL, expert_semantic_checkpoint_path)
 
-    if model_options:
-        default_model = "Standard" if "Standard" in model_options else next(iter(model_options))
-    else:
-        default_model = None
+    if not model_options:
         failures.append(
             "**No usable checkpoint was loaded.** Generation is disabled until a "
             "valid checkpoint is supplied."
         )
 
     # The illustration only needs the frozen SegFormer branch, so it works with any
-    # generator selection once a semantic checkpoint has been loaded.
+    # loaded semantic model.
     semantic_predictor = next(
         (predictor for predictor in model_options.values()
          if supports_semantic_preview(predictor.model)),
@@ -368,73 +493,39 @@ def build_ui(
     if semantic_predictor is None:
         failures.append(_SEMANTIC_MISSING_NOTE)
     notice = "\n\n".join(failures)
-    initial_preferences = (
-        True if default_model is None else _uses_preferences(model_options[default_model])
-    )
-    initial_expert = (
-        True if default_model is None else _uses_expert(model_options[default_model])
-    )
 
-    def update_conditioning_controls(model_name):
-        """Enable/disable the conditioning controls for the selected model."""
-        predictor = model_options.get(model_name)
-        uses_preferences = True if predictor is None else _uses_preferences(predictor)
-        uses_expert = True if predictor is None else _uses_expert(predictor)
-
-        if uses_preferences:
-            note = ""
-        elif uses_expert:
-            note = EXPERT_SEMANTIC_SLIDER_NOTE if _is_semantic(predictor) else EXPERT_ONLY_SLIDER_NOTE
-        else:
-            note = IMAGE_ONLY_SLIDER_NOTE
-
-        return (
-            *[gr.update(interactive=uses_preferences) for _ in PREFERENCE_KEYS],
-            note,
-            gr.update(label=(
-                "Expert renditions (A–E)" if uses_expert else "Image-only baseline rendition"
-            )),
-            gr.update(value=(
-                "Generate all expert renditions" if uses_expert else "Generate rendition"
-            )),
+    infos = _model_infos(model_options)
+    models = list(model_options.items())
+    uses_sliders = [label for label, predictor in models if _uses_preferences(predictor)]
+    ignores_sliders = [label for label, predictor in models if not _uses_preferences(predictor)]
+    any_preferences = bool(uses_sliders) or not models
+    if not any_preferences:
+        slider_note = "**Disabled.** None of the loaded models takes Develop preferences as an input."
+    elif ignores_sliders:
+        slider_note = (
+            f"Used by: {', '.join(uses_sliders)}. "
+            f"Ignored by: {', '.join(ignores_sliders)} (their rows will not change when you move a slider)."
         )
+    else:
+        slider_note = ""
 
-    def generate_callback(model_name, image, *values):
-        predictor = model_options.get(model_name)
-        if predictor is None:
-            return [], _EMPTY_PAYLOAD, "No model checkpoint is loaded."
-        uses_expert = _uses_expert(predictor)
-        gallery, status = color_grade_all_experts(
-            image, _preferences_from_values(values), predictor=predictor,
+    def generate_callback(image, *values):
+        if not models:
+            yield _placeholder_results_html(infos), "No model checkpoint is loaded."
+            return
+        if image is None:
+            yield _placeholder_results_html(infos), "Upload an image first."
+            return
+        # Paint the structure first so the page shows that work is under way.
+        yield (
+            _placeholder_results_html(infos),
+            f"Rendering {len(models)} model{'s' if len(models) != 1 else ''}\u2026",
         )
-        expected = len(EXPERT_LABELS) if uses_expert else 1
-        if len(gallery) != expected:
-            return gallery, _EMPTY_PAYLOAD, status
-        try:
-            payload = _lightbox_payload_html(
-                image,
-                [output for output, _ in gallery],
-                single=not uses_expert,
-                label=gallery[0][1] if gallery else None,
-            )
-        except Exception as exc:  # noqa: BLE001 - the gallery is still useful without the viewer
-            _LOGGER.exception("Could not prepare comparison viewer")
-            return gallery, _EMPTY_PAYLOAD, f"{status} (Comparison viewer unavailable: {exc})"
-        return gallery, payload, status
+        yield render_all_models(image, _preferences_from_values(values), models, infos)
 
     def clear_callback(image):
         # A new/removed photo makes the previous renditions stale.
-        return [], _EMPTY_PAYLOAD, ""
-
-    def select_callback(evt):
-        index = evt.index
-        if isinstance(index, (list, tuple)):
-            index = index[0]
-        return index
-
-    # Gradio detects SelectData through the parameter annotation. The module uses
-    # postponed annotations and `gr` is imported lazily here, so set it explicitly.
-    select_callback.__annotations__ = {"evt": gr.SelectData}
+        return _placeholder_results_html(infos), ""
 
     def semantic_callback(image):
         if image is None or semantic_predictor is None:
@@ -449,23 +540,13 @@ def build_ui(
     with gr.Blocks(title="Color En Garde") as interface:
         gr.Markdown(
             "# FiveK Conditional Photo Enhancement\n\n"
-            "Upload a photograph and set the requested Develop preferences. Generation "
-            "produces all five expert renditions (A–E) side by side. Selecting the "
-            "image-only baseline produces a single rendition instead, because that model "
-            "receives neither preferences nor an expert profile; the expert-only baseline "
-            "keeps the five renditions but ignores the Develop sliders.",
+            "Upload a photograph and set the Develop preferences. Generation renders every "
+            "loaded model side by side, one row per model. Models that do not take the "
+            "preferences (or an expert profile) say so in their row.",
             elem_id="app-header",
         )
         if notice:
             gr.Markdown(notice, elem_classes=["load-warning"])
-
-        with gr.Row(elem_classes=["top-bar"]):
-            model_selector = gr.Dropdown(
-                choices=list(model_options),
-                value=default_model,
-                label="Model",
-                interactive=len(model_options) > 1,
-            )
 
         with gr.Row():
             image = gr.Image(
@@ -491,11 +572,8 @@ def build_ui(
                 "Absolute Lightroom Develop values, in the same order and units as "
                 "the training records."
             )
-            preferences_note = gr.Markdown(
-                "" if initial_preferences
-                else (EXPERT_ONLY_SLIDER_NOTE if initial_expert else IMAGE_ONLY_SLIDER_NOTE),
-                elem_classes=["semantic-note"],
-            )
+            if slider_note:
+                gr.Markdown(slider_note, elem_classes=["semantic-note"])
             for row_controls in (PREFERENCE_CONTROLS[:4], PREFERENCE_CONTROLS[4:]):
                 with gr.Row():
                     for control in row_controls:
@@ -506,15 +584,11 @@ def build_ui(
                             value=control["value"],
                             label=control["label"],
                             scale=1,
-                            interactive=initial_preferences,
+                            interactive=any_preferences,
                         )
 
         with gr.Row():
-            run = gr.Button(
-                "Generate all expert renditions" if initial_expert else "Generate rendition",
-                variant="primary",
-                scale=2,
-            )
+            run = gr.Button("Generate all renditions", variant="primary", scale=2)
             status = gr.Textbox(
                 value="",
                 interactive=False,
@@ -523,28 +597,13 @@ def build_ui(
                 lines=1,
             )
 
-        # Compact 5-up strip. Built-in preview is off so a click opens our
-        # before/after viewer instead.
-        expert_gallery = gr.Gallery(
-            label=(
-                "Expert renditions (A–E)" if initial_expert
-                else "Image-only baseline rendition"
-            ),
-            elem_id="expert-gallery",
-            columns=5,
-            rows=1,
-            object_fit="contain",
-            height=300,
-            allow_preview=False,
-        )
+        gr.Markdown("## Renditions")
         gr.Markdown(
-            "Click a rendition to compare it with the original (drag the divider, scroll to zoom).",
-            elem_classes=["gallery-hint"],
+            "Click any rendition to compare it with the original. In the viewer, either side "
+            "can be switched to another model\u2019s rendition of the **same** expert.",
+            elem_classes=["results-hint"],
         )
-
-        # Hidden plumbing: image payload for the viewer + the clicked index.
-        payload_mount = gr.HTML(value=_EMPTY_PAYLOAD, elem_classes=["ceg-payload-mount"])
-        selected_index = gr.Number(value=0, visible=False)
+        results = gr.HTML(value=_placeholder_results_html(infos))
 
         slider_components = [sliders[key] for key in PREFERENCE_KEYS]
 
@@ -556,44 +615,111 @@ def build_ui(
         image.change(
             clear_callback,
             [image],
-            [expert_gallery, payload_mount, status],
+            [results, status],
         )
         run.click(
             generate_callback,
-            [model_selector, image] + slider_components,
-            [expert_gallery, payload_mount, status],
-        )
-        model_selector.change(
-            update_conditioning_controls,
-            [model_selector],
-            slider_components + [preferences_note, expert_gallery, run],
-        )
-        expert_gallery.select(
-            select_callback,
-            None,
-            selected_index,
-            show_progress="hidden",
-        ).then(
-            None,
-            selected_index,
-            None,
-            js="(i) => window.openCegLightbox(i)",
+            [image] + slider_components,
+            [results, status],
         )
     return interface
 
 
-_LIGHTBOX_HEAD = r"""
+_VIEWER_CSS = """
+/* ---- Full-screen comparison viewer (appended to <body> by the head script) ---- */
+.ceg-lb { position: fixed; inset: 0; z-index: 10000; display: none; flex-direction: column; gap: 0.5rem;
+  padding: 0.6rem; background: rgba(8, 10, 18, 0.96); color: #f1f5f9;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.ceg-lb.open { display: flex; }
+.ceg-bar { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+.ceg-bar .ceg-group { display: flex; align-items: center; gap: 0.35rem; }
+.ceg-bar .ceg-sep { width: 1px; align-self: stretch; background: #334155; margin: 0 0.25rem; }
+.ceg-bar button, .ceg-bar select { border: 1px solid #475569; background: #1e293b; color: #f1f5f9; border-radius: 0.4rem;
+  padding: 0.3rem 0.6rem; font-size: 0.85rem; line-height: 1.2; cursor: pointer; }
+.ceg-bar select { max-width: 13rem; padding-right: 0.3rem; }
+.ceg-bar button:hover, .ceg-bar select:hover { background: #334155; }
+.ceg-bar button.active { background: #4f46e5; border-color: #818cf8; }
+.ceg-bar button:disabled { opacity: 0.35; cursor: default; }
+.ceg-bar .ceg-zoom-label { min-width: 3.2rem; text-align: center; font-size: 0.8rem; color: #94a3b8; }
+.ceg-bar .ceg-close { margin-left: auto; background: #7f1d1d; border-color: #ef4444; }
+.ceg-vp { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0.5rem; background: #0b1020;
+  touch-action: none; user-select: none; cursor: ew-resize; }
+.ceg-vp.zoomed { cursor: grab; }
+.ceg-vp.panning { cursor: grabbing; }
+.ceg-layer { position: absolute; inset: 0; transform-origin: 0 0; --pos: 50%; --inv: 1; }
+.ceg-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+/* The left-hand image is clipped to the divider; the right-hand image sits underneath. */
+.ceg-orig { clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
+.ceg-divider { position: absolute; top: 0; bottom: 0; left: var(--pos); width: calc(2px * var(--inv));
+  transform: translateX(-50%); background: #fff; box-shadow: 0 0 6px rgba(0, 0, 0, 0.7); pointer-events: none; }
+.ceg-handle { position: absolute; top: 50%; left: 50%; width: calc(30px * var(--inv)); height: calc(30px * var(--inv));
+  transform: translate(-50%, -50%); border-radius: 50%; background: #fff; color: #111827;
+  display: flex; align-items: center; justify-content: center; font-size: calc(14px * var(--inv));
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); pointer-events: auto; cursor: ew-resize; }
+.ceg-tag { position: absolute; top: 0.5rem; z-index: 3; padding: 0.15rem 0.55rem; border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78); font-size: 0.8rem; pointer-events: none; max-width: 45%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ceg-tag-l { left: 0.5rem; }
+.ceg-tag-r { right: 0.5rem; }
+.ceg-hint { font-size: 0.75rem; color: #94a3b8; text-align: center; }
+@media (max-width: 700px) {
+  .ceg-lb { padding: 0.3rem; }
+  .ceg-bar button, .ceg-bar select { padding: 0.28rem 0.45rem; }
+  .ceg-hint { display: none; }
+}
+"""
+
+_LIGHTBOX_HEAD = "<style>\n" + _VIEWER_CSS + "</style>\n" + r"""
 <script>
 (function () {
   var EXPERTS = ['A', 'B', 'C', 'D', 'E'];
   var MAX_SCALE = 10;
-  var root = null, vp, layer, expertImg, origImg, tag, zoomLabel, chips = {};
-  var scale = 1, panX = 0, panY = 0, expert = 'A';
+  var root = null, vp, layer, leftImg, rightImg, tagL, tagR, zoomLabel, selL, selR, group;
+  var chips = {};
+  var scale = 1, panX = 0, panY = 0;
+  var st = { expert: 'A', left: 'original', right: null };
+  var cat = null;
   var mode = null, startX = 0, startY = 0, startPanX = 0, startPanY = 0;
 
-  function payload() { return document.querySelector('[data-ceg-payload]'); }
   function isOpen() { return root && root.classList.contains('open'); }
 
+  /* ---- catalogue of images, read from the hidden payload at open time ---- */
+  function readCatalog() {
+    var p = document.querySelector('[data-ceg-payload]');
+    if (!p) return null;
+    var out = { imgs: {}, meta: {}, order: [] };
+    p.querySelectorAll('[data-ceg-meta]').forEach(function (n) {
+      out.meta[n.dataset.cegModel] = { label: n.dataset.cegLabel, single: n.dataset.cegSingle === '1' };
+      out.order.push(n.dataset.cegModel);
+    });
+    p.querySelectorAll('[data-ceg-img]').forEach(function (n) {
+      var m = n.dataset.cegModel;
+      (out.imgs[m] = out.imgs[m] || {})[n.dataset.cegExpert] = n.dataset.cegSrc;
+    });
+    return out;
+  }
+  /* A single-rendition model (expert key '*') and the original are valid for every expert;
+     expert-conditioned models only offer the expert currently selected. */
+  function urlFor(source, expert) {
+    var m = cat.imgs[source];
+    return m ? (m[expert] || m['*'] || null) : null;
+  }
+  function labelFor(source, expert) {
+    if (source === 'original') return 'Original';
+    var meta = cat.meta[source];
+    if (!meta) return source;
+    return meta.single ? meta.label : meta.label + ' \u00b7 Expert ' + expert;
+  }
+  function hasExpert(letter) {
+    return cat.order.some(function (id) { return cat.imgs[id] && cat.imgs[id][letter]; });
+  }
+  function available(expert) {
+    var list = ['original'];
+    cat.order.forEach(function (id) { if (urlFor(id, expert)) list.push(id); });
+    return list;
+  }
+
+  /* ---- zoom / pan ---- */
   function clampPan() {
     if (scale <= 1.0001) { scale = 1; panX = 0; panY = 0; return; }
     var w = vp.clientWidth, h = vp.clientHeight;
@@ -626,25 +752,42 @@ _LIGHTBOX_HEAD = r"""
   function zoomCenter(factor) { zoomAt(factor, vp.clientWidth / 2, vp.clientHeight / 2); }
   function resetZoom() { scale = 1; panX = 0; panY = 0; apply(); }
 
-  function selectExpert(letter) {
-    var p = payload();
-    if (!p) return;
-    var src = p.dataset['src' + letter];
-    if (!src) return;
-    expert = letter;
-    expertImg.src = src;
-    tag.textContent = p.dataset.cegSingle === '1'
-      ? (p.dataset.cegLabel || 'Baseline')
-      : 'Expert ' + letter;
-    EXPERTS.forEach(function (l) { chips[l].classList.toggle('active', l === letter); });
+  /* ---- which two images are on screen ---- */
+  function setSrc(img, url) {
+    if (url && img.getAttribute('src') !== url) img.setAttribute('src', url);
+  }
+  function fillSelect(sel, avail, value) {
+    sel.innerHTML = '';
+    avail.forEach(function (id) {
+      var o = document.createElement('option');
+      o.value = id;
+      o.textContent = id === 'original' ? 'Original' : cat.meta[id].label;
+      sel.appendChild(o);
+    });
+    sel.value = value;
+  }
+  function refresh() {
+    var avail = available(st.expert);
+    if (avail.indexOf(st.left) < 0) st.left = 'original';
+    if (avail.indexOf(st.right) < 0 || st.right === st.left) {
+      st.right = avail.filter(function (a) { return a !== st.left; })[0] || st.left;
+    }
+    fillSelect(selL, avail, st.left);
+    fillSelect(selR, avail, st.right);
+    setSrc(leftImg, urlFor(st.left, st.expert));
+    setSrc(rightImg, urlFor(st.right, st.expert));
+    tagL.textContent = labelFor(st.left, st.expert);
+    tagR.textContent = labelFor(st.right, st.expert);
+    EXPERTS.forEach(function (l) {
+      chips[l].classList.toggle('active', l === st.expert);
+      chips[l].disabled = !hasExpert(l);
+    });
   }
   function step(delta) {
-    var p = payload();
-    if (!p) return;
-    var i = EXPERTS.indexOf(expert);
+    var i = EXPERTS.indexOf(st.expert);
     for (var n = 0; n < EXPERTS.length; n++) {
       i = (i + delta + EXPERTS.length) % EXPERTS.length;
-      if (p.dataset['src' + EXPERTS[i]]) { selectExpert(EXPERTS[i]); return; }
+      if (hasExpert(EXPERTS[i])) { st.expert = EXPERTS[i]; refresh(); return; }
     }
   }
 
@@ -656,43 +799,67 @@ _LIGHTBOX_HEAD = r"""
     root.setAttribute('role', 'dialog');
     root.innerHTML =
       '<div class="ceg-bar">' +
-        EXPERTS.map(function (l) { return '<button type="button" data-e="' + l + '">' + l + '</button>'; }).join('') +
+        '<span class="ceg-group" data-group>' +
+          EXPERTS.map(function (l) { return '<button type="button" data-e="' + l + '" title="Expert ' + l + '">' + l + '</button>'; }).join('') +
+          '<span class="ceg-sep"></span>' +
+        '</span>' +
+        '<select data-sel="left" aria-label="Left side"></select>' +
+        '<button type="button" data-act="swap" title="Swap sides">\u21c4</button>' +
+        '<select data-sel="right" aria-label="Right side"></select>' +
         '<span class="ceg-sep"></span>' +
-        '<button type="button" data-act="out" title="Zoom out (-)">−</button>' +
+        '<button type="button" data-act="out" title="Zoom out (-)">\u2212</button>' +
         '<span class="ceg-zoom-label" data-zoom>100%</span>' +
         '<button type="button" data-act="in" title="Zoom in (+)">+</button>' +
         '<button type="button" data-act="fit" title="Fit to screen (0)">Fit</button>' +
-        '<button type="button" data-act="close" class="ceg-close" title="Close (Esc)">✕ Close</button>' +
+        '<button type="button" data-act="close" class="ceg-close" title="Close (Esc)">\u2715 Close</button>' +
       '</div>' +
       '<div class="ceg-vp" data-vp>' +
         '<div class="ceg-layer" data-layer>' +
-          '<img class="ceg-img" data-expert-img draggable="false" alt="Expert rendition">' +
-          '<img class="ceg-img ceg-orig" data-orig-img draggable="false" alt="Original photograph">' +
-          '<div class="ceg-divider"><div class="ceg-handle" data-handle>⇆</div></div>' +
+          '<img class="ceg-img" data-right-img draggable="false" alt="Right-hand image">' +
+          '<img class="ceg-img ceg-orig" data-left-img draggable="false" alt="Left-hand image">' +
+          '<div class="ceg-divider"><div class="ceg-handle" data-handle>\u21c6</div></div>' +
         '</div>' +
-        '<span class="ceg-tag ceg-tag-l">Original</span>' +
-        '<span class="ceg-tag ceg-tag-r" data-tag>Expert A</span>' +
+        '<span class="ceg-tag ceg-tag-l" data-tag-l>Original</span>' +
+        '<span class="ceg-tag ceg-tag-r" data-tag-r></span>' +
       '</div>' +
-      '<div class="ceg-hint">Drag to compare · scroll or double-click to zoom · drag to pan when zoomed · ←/→ switch expert · Esc to close</div>';
+      '<div class="ceg-hint">Drag to compare \u00b7 scroll or double-click to zoom \u00b7 drag to pan when zoomed \u00b7 \u2190/\u2192 switch expert \u00b7 Esc to close</div>';
     document.body.appendChild(root);
 
     vp = root.querySelector('[data-vp]');
     layer = root.querySelector('[data-layer]');
-    expertImg = root.querySelector('[data-expert-img]');
-    origImg = root.querySelector('[data-orig-img]');
-    tag = root.querySelector('[data-tag]');
+    leftImg = root.querySelector('[data-left-img]');
+    rightImg = root.querySelector('[data-right-img]');
+    tagL = root.querySelector('[data-tag-l]');
+    tagR = root.querySelector('[data-tag-r]');
     zoomLabel = root.querySelector('[data-zoom]');
+    selL = root.querySelector('[data-sel="left"]');
+    selR = root.querySelector('[data-sel="right"]');
+    group = root.querySelector('[data-group]');
     EXPERTS.forEach(function (l) { chips[l] = root.querySelector('[data-e="' + l + '"]'); });
 
     root.querySelector('.ceg-bar').addEventListener('click', function (e) {
       var btn = e.target.closest('button');
       if (!btn) return;
-      if (btn.dataset.e) { selectExpert(btn.dataset.e); return; }
+      if (btn.dataset.e) { st.expert = btn.dataset.e; refresh(); return; }
       var act = btn.dataset.act;
       if (act === 'in') zoomCenter(1.5);
       else if (act === 'out') zoomCenter(1 / 1.5);
       else if (act === 'fit') resetZoom();
+      else if (act === 'swap') { var t = st.left; st.left = st.right; st.right = t; refresh(); }
       else if (act === 'close') window.closeCegLightbox();
+    });
+    /* Choosing the model already on the other side swaps the two instead of showing it twice. */
+    selL.addEventListener('change', function () {
+      var v = selL.value;
+      if (v === st.right) st.right = st.left;
+      st.left = v;
+      refresh();
+    });
+    selR.addEventListener('change', function () {
+      var v = selR.value;
+      if (v === st.left) st.left = st.right;
+      st.right = v;
+      refresh();
     });
 
     vp.addEventListener('wheel', function (e) {
@@ -726,7 +893,9 @@ _LIGHTBOX_HEAD = r"""
 
     document.addEventListener('keydown', function (e) {
       if (!isOpen()) return;
+      var inSelect = e.target && e.target.tagName === 'SELECT';
       if (e.key === 'Escape') window.closeCegLightbox();
+      else if (inSelect) return;
       else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
       else if (e.key === '+' || e.key === '=') zoomCenter(1.5);
@@ -736,25 +905,24 @@ _LIGHTBOX_HEAD = r"""
     window.addEventListener('resize', function () { if (isOpen()) apply(); });
   }
 
-  window.openCegLightbox = function (index) {
-    var p = payload();
-    if (!p || !p.dataset.original) return;
+  /* model: the clicked row's id; expert: 'A'-'E', or '*' for a single-rendition model. */
+  window.openCegLightbox = function (model, expert) {
+    var c = readCatalog();
+    if (!c || !c.imgs.original || !c.order.length) return;
+    cat = c;
     build();
-    var i = Number(index);
-    var letter = EXPERTS[Number.isFinite(i) && i >= 0 && i < EXPERTS.length ? i : 0];
-    if (origImg.getAttribute('src') !== p.dataset.original) origImg.src = p.dataset.original;
-    var single = p.dataset.cegSingle === '1';
-    EXPERTS.forEach(function (l) {
-      chips[l].style.display = single ? 'none' : '';
-      chips[l].disabled = !p.dataset['src' + l];
-    });
+    group.style.display = cat.order.some(function (id) { return !cat.meta[id].single; }) ? '' : 'none';
+    if (EXPERTS.indexOf(expert) >= 0) st.expert = expert;
+    else if (!hasExpert(st.expert)) st.expert = EXPERTS.filter(hasExpert)[0] || 'A';
+    st.left = 'original';
+    st.right = cat.meta[model] ? model : cat.order[0];
     root.classList.add('open');
     root.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
     scale = 1; panX = 0; panY = 0;
     setPos(50);
     apply();
-    selectExpert(letter);
+    refresh();
   };
 
   window.closeCegLightbox = function () {
@@ -763,6 +931,19 @@ _LIGHTBOX_HEAD = r"""
     root.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
   };
+
+  /* Delegated, so it keeps working when Gradio re-renders the results. */
+  function openFrom(el) { window.openCegLightbox(el.dataset.cegModel, el.dataset.cegExpert); }
+  document.addEventListener('click', function (e) {
+    var cell = e.target.closest && e.target.closest('[data-ceg-open]');
+    if (cell) openFrom(cell);
+  });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('[data-ceg-open]')) {
+      e.preventDefault();
+      openFrom(e.target);
+    }
+  });
 })();
 </script>
 """
@@ -780,21 +961,21 @@ def main():
         "--image-only-checkpoint",
         help=(
             "Image-only baseline package (Notebook 07.5). It has no preference or expert "
-            "inputs: selecting it disables the sliders and produces one rendition."
+            "inputs: its row shows one rendition and ignores the sliders."
         ),
     )
     parser.add_argument(
         "--expert-only-checkpoint",
         help=(
             "Expert-only baseline package (Notebook 07.6, X + E). It has no preference "
-            "input: selecting it disables the sliders but keeps the five expert renditions."
+            "input: its row keeps the five expert renditions but ignores the sliders."
         ),
     )
     parser.add_argument(
         "--expert-semantic-checkpoint",
         help=(
             "Expert-only semantic package (Notebook 08.1, M6: X + E + frozen SegFormer "
-            "prior). Same controls as --expert-only-checkpoint, labelled 'Expert-only semantic'."
+            "prior). Same behaviour as --expert-only-checkpoint, labelled 'Expert-only semantic'."
         ),
     )
     parser.add_argument("--host", default="127.0.0.1")

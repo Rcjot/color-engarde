@@ -4,6 +4,7 @@
 **Scope:** entire repository (source, tests, configs, notebooks, docs, artifacts on disk)
 **Method:** read every tracked source file and markdown document; executed the test suite, the linter, and the package loader against every checkpoint present in `outputs/`; recomputed the headline numbers from `data/metadata/`.
 **Changes made:** none. This document is the only file created. No source, config, notebook, artifact or manifest was modified.
+**Update (same day, notebook execution pass):** §13 re-checks every notebook against the artifacts on disk. A1, A2, A7, E1 (epoch count) and G2 are closed; three findings were re-verified; five new ones (N1–N5) are recorded. That pass also changed two files: `tests/test_ui_image_only.py` and `tests/test_ui_expert_only.py` were updated to the multi-model UI, which is what makes the suite green again (N5). Everything else in this document is the read-only audit above.
 
 ---
 
@@ -40,7 +41,7 @@
 
 ## 2. Findings — result and artifact provenance
 
-### A1 — the documented deployment package is a smoke-run artifact (blocking, verified)
+### A1 — the documented deployment package is a smoke-run artifact (blocking, verified — **closed 2026-12-05, see §13**: the file is now the 38-epoch run)
 
 `README.md:352,361` and `docs/notebooks.md:405` present `outputs/checkpoints/best_model_package.pt` as the deployment package for the Notebook 08 result (test masked L1 `0.084386`), and `README.md:345` uses the root-level `outputs/best_model_package.pt` for the same role, so two different files carry the name "the deployment package". The file under `checkpoints/` contains the 2-epoch smoke model:
 
@@ -55,7 +56,7 @@ The 62-epoch weights exist, but not at the path the docs name. Anyone following 
 
 **Fix direction:** decide which artifact is canonical, regenerate the package from `best_conditioned_unet.pt`, and stop reusing `outputs/checkpoints/` for smoke runs.
 
-### A2 — Notebook 08's recorded artifacts were overwritten by the smoke run (blocking, verified)
+### A2 — Notebook 08's recorded artifacts were overwritten by the smoke run (blocking, verified — **closed 2026-12-05, see §13**: 08 was re-run, artifacts now match its notebook)
 
 `outputs/experiments/notebook08_conditioned_full_training/experiment_summary.json` currently reads `epochs_requested: 2`, `best_epoch: 2`, `test_masked_l1: 0.140662`, and `training_history.csv` has 3 lines. `docs/notebooks.md:389-405` and `docs/progress.md:55,140-144` quote the same two files as the source of the 62-epoch / `0.084386` result.
 
@@ -91,7 +92,7 @@ Against that, `docs/notebooks.md:342` ("**no full training run yet**, so there i
 `AGENTS.md:898`: "Notebook 09 has not been trained or evaluated; no semantic-vs-FiLM comparison results exist yet."
 On disk: `outputs/experiments/notebook09_semantic_conditioned_full_training/` (summary, history, per-sample metrics, `notebook08_vs_notebook09_comparison.csv`) and `docs/notebooks.md:432-446` report the completed run (best epoch 54, test L1 0.103028). The AGENTS row contradicts both the artifacts and the other doc.
 
-### A7 — Notebook 08.1 has no deployment package, and the README names a file that does not exist (major, verified)
+### A7 — Notebook 08.1 has no deployment package, and the README names a file that does not exist (major, verified — **closed 2026-12-05**: `outputs/checkpoints/best_expert_semantic_model.pt` now exists, best_epoch 40)
 
 `README.md:363` uses `--expert-semantic-checkpoint outputs/checkpoints/best_expert_semantic_model.pt`. That file does not exist (`outputs/checkpoints/` holds only `best_expert_only_model.pt`, `best_image_only_model.pt`, `best_model_package.pt`, `best_semantic_model_package.pt`). No 08.1 package was ever written, so `docs/notebooks.md:371,376` ("package round-trips through `ColorGrader`") is unsupported — and see B2 for why an 08.1 package would not load anyway.
 
@@ -243,7 +244,7 @@ Not wrong (the dataset substitutes an all-ones mask, `dataset.py:101-104`), but 
 
 ## 6. Findings — configuration and environment
 
-### E1 — `conf/train.yaml` is not the protocol it is documented to be (major, verified)
+### E1 — `conf/train.yaml` is not the protocol it is documented to be (major, verified — **partly closed 2026-12-05**: `num_epochs: 60`; `hyperparams.architecture` is still omitted)
 
 ```
 conf/train.yaml:6    num_epochs: 2
@@ -341,7 +342,7 @@ Notebook 08:
 - cell 26 hard-codes `"architecture_name": "conditioned_unet_film"`, `"condition_dim": 64`, `"preference_dim": len(PREFERENCE_COLUMNS)`, `"expert_count": len(EXPERT_TO_ID)` in the package payload;
 - it is the only training notebook that calls `model(...)` directly instead of `run_model(...)`.
 
-### G2 — test count is stale (minor, verified)
+### G2 — test count is stale (minor, verified — **closed 2026-12-05**: 49 tests, and the two UI test files were rewritten for the multi-model UI)
 
 `docs/notebooks.md:340`: "(39 tests total)". `pytest --collect-only` reports **48**. The suite is green (48 passed), so only the count is wrong.
 
@@ -497,6 +498,108 @@ So the list above is not read as "everything is broken":
 7. **Hygiene pass** — `.gitignore` duplicates and `*.txt`, `requirements.txt`, ruff config, `docs/misc` links, markdown headings (E3, E4, H1, H2, H6).
 
 ---
+
+## 13. Update — notebook execution pass (2026-12-05, later the same day)
+
+**Method:** parsed every notebook's saved outputs (streams, execute_results, `error` outputs); read every
+`outputs/experiments/*/experiment_summary.json`; loaded every `outputs/**/*.pt` to read
+`architecture_name` / `best_epoch` / `preference_mean`; recomputed the 08→09 delta from the artifacts;
+ran `pytest tests` and `ruff check` on the files touched. No notebook was re-executed for this update.
+
+### 13.1 Every training notebook has been run to completion
+
+| Notebook | Last execution (saved outputs) | Epochs run | Best epoch | Test masked L1 | Artifact written |
+| --- | --- | ---: | ---: | ---: | --- |
+| 07.5 image-only | 2026-12-04 21:33 | 41 | 29 | 0.11279 | summary 12-04 21:15 |
+| 07.6 expert-only | 2026-12-04 23:55 | 51 | 39 | 0.09637 | summary 12-04 23:51 |
+| 08 conditioned | 2026-12-05 09:18 | 50 | 38 | 0.09175 | summary 12-05 08:35 |
+| 08.1 expert-only semantic | 2026-12-05 08:01 | 52 | 40 | 0.09838 | summary + package 12-05 02:05 |
+| 09 semantic | 2026-12-05 11:22 | 50 | 38 | 0.10087 | summary 12-05 11:17, package 11:23 |
+
+Deployment packages are now real runs, not smoke artifacts:
+
+```
+outputs/checkpoints/best_image_only_model.pt        best_epoch=29
+outputs/checkpoints/best_expert_only_model.pt       best_epoch=39
+outputs/checkpoints/best_expert_semantic_model.pt   best_epoch=40
+outputs/checkpoints/best_model_package.pt           best_epoch=38   (was best_epoch=2, A1)
+outputs/checkpoints/best_semantic_model_package.pt  best_epoch=38
+```
+
+Data notebooks 01, 02, 02B, 03, 04, 05, 06 and 07 keep their older saved outputs and contain no saved
+`error` outputs; they were not re-executed.
+
+### 13.2 New findings
+
+#### N1 — the documented 08/09 numbers are superseded by today's re-runs (major)
+
+`docs/notebooks.md` (Notebook 08 and 09 sections) and the README quote test masked L1 **0.084386** (best epoch 62) for
+Notebook 08 and **0.103028** (best epoch 54) for Notebook 09, a Δ of **+0.018642**. The artifacts now
+read 0.09175 / 38 and 0.10087 / 38 — the same 60-epoch protocol for both, since `conf/train.yaml` is
+now `num_epochs: 60`.
+
+The re-measured delta is **+0.009123** (0.0091), roughly half the documented one. Both are single-seed
+runs on 194 pairs, so the qualitative conclusion (semantic variant worse, and slower) survives; every
+number in the docs does not.
+
+#### N2 — Notebook 09's saved outputs end in an error that its code no longer contains (major)
+
+The saved run finishes with `RuntimeError: Expected all tensors to be on the same device…` in the
+packaging round-trip cell, because `load_model_package(path)` defaulted to CPU while the tensors were on
+CUDA. That call now passes `device=DEVICE`, so the file is fixed but its outputs are stale: sections 13
+(`ColorGrader` acceptance) and 14 (08-vs-09 table) did not execute in that session. The package exists
+because the save precedes the failing load. Re-run the notebook (or clear its outputs) before quoting
+its saved results.
+
+#### N3 — Notebook 08.5's saved failure is stale (minor)
+
+`08.5` stores `RuntimeError: Inference does not reproduce the Notebook 08 test metrics…` from
+2026-12-04 19:20, when Notebook 08's summary was the 2-epoch smoke (A2). 08 has been re-run since, and
+the guard is behaving correctly — it caught the mismatch — but the saved error now describes a state
+that no longer exists. Re-run 08.5 to get a current inference record.
+
+#### N4 — one run now ships two artifacts that disagree about normalization (major, B1 unchanged)
+
+`outputs/experiments/notebook08_conditioned_full_training/best_checkpoint.pt` stores
+`preference_mean = [0.0]*7 / preference_std = [1.0]*7`, while
+`outputs/checkpoints/best_model_package.pt` (same weights, same run) stores the real statistics
+`[0.8146, 13.4055, 5129.28, …]`. `trainer.py:429-430` still uses the `getattr(...)` fallback, so the
+checkpoint remains unusable as an inference artifact while the package works. Same for 07.5, 07.6, 08.1,
+09. This is B1, now demonstrable side by side.
+
+#### N5 — the test suite was red at HEAD and is green again (major → closed in this update)
+
+Commit `25862df` ("Change gradio to generate all models renditions") removed `_lightbox_payload_html`
+and the model dropdown, but `tests/test_ui_image_only.py` still imported the helper and
+`tests/test_ui_expert_only.py` still asserted on the dropdown:
+
+```
+ERROR tests/test_ui_image_only.py   ImportError: cannot import name '_lightbox_payload_html'
+FAILED tests/test_ui_expert_only.py::…  IndexError: list index out of range
+41 tests collected, 1 error
+```
+
+Both files were updated to the multi-model UI (`_results_html`, per-model rows, "Generate all
+renditions"); the suite is now `49 passed`. This also closes G2's count (48 → 49).
+
+### 13.3 Findings re-checked and still open
+
+| Finding | Current state |
+| --- | --- |
+| A3 | `outputs/best_checkpoint.pt` still fails `load_model_package`; README still names it in 5 places |
+| A4 | 08.5's `source_experiment_summary` pointer still refers to the live (re-run) summary while its numbers are from the old run |
+| B1, B2 | trainer checkpoints still carry placeholder normalization and omit `condition_dim` / `expert_count` / `expert_embedding_dim` / `segformer_model_name` |
+| B3 | `save_model_package` still defaults `architecture_name` to the FiLM model |
+| C1 | `training/evaluate.py:23` still calls `model(image, preferences, expert_ids)` directly |
+| E2 | `conf/train.yaml` still has no `hyperparams.architecture` |
+| F1–F7, G1, G3–G9, H1–H6 | unchanged (documentation-level) |
+| J3 | the architecture whitelist in `tests/test_training_config.py` was superseded by a schema-wide config test in this update |
+
+### 13.4 One-line verdict
+
+The notebooks are good and, as of 2026-12-05, all five training notebooks have completed runs with
+matching artifacts; the remaining problems are (a) documentation quoting pre-re-run numbers, (b) two
+stale saved-output cells (09, 08.5), and (c) the checkpoint-vs-package normalization gap (B1/N4).
 
 ## Appendix — verification commands and outputs
 

@@ -70,17 +70,17 @@ def test_build_ui_expert_only_disables_sliders_but_keeps_five_renditions(tmp_pat
 
     interface = build_ui(None, None, None, str(path))
     sliders = [b for b in interface.blocks.values() if isinstance(b, gradio.Slider)]
-    dropdowns = [b for b in interface.blocks.values() if isinstance(b, gradio.Dropdown)]
     buttons = [b for b in interface.blocks.values() if isinstance(b, gradio.Button)]
-    galleries = [b for b in interface.blocks.values() if isinstance(b, gradio.Gallery)]
+    html_blocks = [b for b in interface.blocks.values() if isinstance(b, gradio.HTML)]
 
-    # No conditioned package: the expert-only baseline is the default model.
+    # No model selector: every loaded model gets its own row of renditions.
+    assert not [b for b in interface.blocks.values() if isinstance(b, gradio.Dropdown)]
+
+    # The only loaded model uses the expert id but not the preferences.
     assert sliders and not any(getattr(s, "interactive", True) for s in sliders)
-    choices = [c if isinstance(c, str) else c[0] for c in getattr(dropdowns[0], "choices", [])]
-    assert choices == [EXPERT_ONLY_LABEL]
-    assert any(
-        "Generate all expert renditions" == getattr(b, "value", None) for b in buttons
-    )
-    assert any(
-        "Expert renditions (A–E)" == getattr(g, "label", None) for g in galleries
-    )
+    assert any("Generate all renditions" == getattr(b, "value", None) for b in buttons)
+
+    results = " ".join(str(getattr(b, "value", "")) for b in html_blocks)
+    for letter in EXPERT_LABELS:
+        assert f"Expert {letter}" in results
+    assert EXPERT_ONLY_LABEL in results

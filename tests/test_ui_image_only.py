@@ -8,7 +8,7 @@ from colorengarde.models.unet import ConditionedUNet, ImageOnlyUNet
 from colorengarde.ui.gradio_app import (
     EXPERT_LABELS,
     IMAGE_ONLY_LABEL,
-    _lightbox_payload_html,
+    _results_html,
     color_grade_all_experts,
 )
 
@@ -57,22 +57,27 @@ def test_missing_image_is_reported_for_both_model_kinds():
 
 
 def test_lightbox_payload_marks_single_rendition_and_hides_chips():
-    payload = _lightbox_payload_html(
-        _image(), [_image()], single=True, label=IMAGE_ONLY_LABEL
+    info = {"id": "m0", "label": IMAGE_ONLY_LABEL, "single": True, "badge": "photo only"}
+    payload = _results_html(
+        [info], [{"gallery": [(_image(), IMAGE_ONLY_LABEL)], "error": None}], _image()
     )
 
     assert 'data-ceg-single="1"' in payload
-    assert f'data-ceg-label="{IMAGE_ONLY_LABEL}"' in payload
-    assert "data-src-a=" in payload
-    assert "data-src-b=" not in payload
-    assert "data-original=" in payload
+    assert 'data-ceg-model="m0"' in payload
+    # One rendition: no per-expert slots at all.
+    assert 'data-ceg-expert="A"' not in payload
+    assert 'data-ceg-expert="*"' in payload
+    assert "data-ceg-img" in payload
 
 
 def test_lightbox_payload_lists_all_experts_for_conditioned_models():
-    payload = _lightbox_payload_html(_image(), [_image() for _ in EXPERT_LABELS])
+    info = {"id": "m0", "label": "Standard", "single": False, "badge": "photo + sliders + expert"}
+    gallery = [(_image(), f"Expert {letter}") for letter in EXPERT_LABELS]
+    payload = _results_html([info], [{"gallery": gallery, "error": None}], _image())
+
     for letter in EXPERT_LABELS:
-        assert f"data-src-{letter.lower()}=" in payload
-    assert "data-ceg-single" not in payload
+        assert f'data-ceg-expert="{letter}"' in payload
+    assert 'data-ceg-single="0"' in payload
 
 
 def test_real_image_only_package_round_trips_through_the_ui_helper(tmp_path):
@@ -128,13 +133,22 @@ def test_build_ui_disables_sliders_for_the_image_only_model(tmp_path):
 
     interface = build_ui(str(conditioned_path), None, str(image_only_path))
     sliders = [b for b in interface.blocks.values() if isinstance(b, gradio.Slider)]
-    dropdowns = [b for b in interface.blocks.values() if isinstance(b, gradio.Dropdown)]
+    html_blocks = [b for b in interface.blocks.values() if isinstance(b, gradio.HTML)]
 
     assert sliders, "no sliders were built"
-    assert all(getattr(slider, "interactive", True) for slider in sliders)  # Standard is the default
+    # "Standard" consumes the preferences, so the sliders stay live even though an
+    # image-only model is loaded next to it.
+    assert all(getattr(slider, "interactive", True) for slider in sliders)
 
-    choices = [c if isinstance(c, str) else c[0] for c in getattr(dropdowns[0], "choices", [])]
-    assert choices == ["Standard", IMAGE_ONLY_LABEL]
+    # No model selector any more: both models get their own row of renditions.
+    assert not [b for b in interface.blocks.values() if isinstance(b, gradio.Dropdown)]
+
+    results = " ".join(str(getattr(b, "value", "")) for b in html_blocks)
+    assert "Standard" in results
+    assert IMAGE_ONLY_LABEL in results
+    assert "Single rendition" in results           # the image-only model's row
+    for letter in EXPERT_LABELS:                   # the conditioned model's row
+        assert f"Expert {letter}" in results
 
 
 def test_is_conditional_matches_the_model_capability():
