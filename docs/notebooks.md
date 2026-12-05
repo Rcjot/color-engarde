@@ -33,7 +33,7 @@ Two things to keep in mind while reading this document:
 | 07.6 | same driver with `expert_conditioned_unet`; three-way comparison against the 07.5 and 08 checkpoints |
 | 08.1 | same driver with `expert_semantic_conditioned_unet`; paired M1 → M6 comparison, M4 as context |
 | 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`) |
-| 09 | package model class and package save/load, but its own inline epoch loop and hard-coded hyperparameters |
+| 09 | fully migrated: data, normalization, model, `FiveKTrainer`, packaging, plus the ADE20k label-map panel |
 
 New work should import from the package instead of copying cells.
 
@@ -294,10 +294,10 @@ Implemented as a package driver, like Notebook 08:
 
 | Metric | 08 (P, E) | 07.5 (X only) | Δ (07.5 − 08) |
 | --- | ---: | ---: | ---: |
-| Test masked L1 | 0.084386 | 0.112792 | **+0.028406** |
-| Test masked PSNR | 20.0388 dB | 17.8489 dB | **−2.1899 dB** |
+| Test masked L1 | 0.091750 | 0.112792 | **+0.021042** |
+| Test masked PSNR | 19.3738 dB | 17.8489 dB | **−1.5249 dB** |
 
-Reading: on this split, removing the preference vector and expert identity costs about 0.028 masked L1 (~34% relative) and 2.2 dB. The conditioned model is also given the larger capacity, and both runs use a single seed, so the honest summary is *"conditioning helps on the 200-source subset with a 5% capacity advantage and one seed"* — not a general claim. Notebook 09 shows the semantic variant is worse still, so the ordering is 08 < 09 in test error, both conditioned.
+Reading: on this split, removing the preference vector and expert identity costs about 0.021 masked L1 (~23% relative) and 1.5 dB. The conditioned model is also given the larger capacity, and both runs use a single seed, so the honest summary is *"conditioning helps on the 200-source subset with a 5% capacity advantage and one seed"* — not a general claim. The full ladder is 08 0.0918 < 07.6 0.0964 < 08.1 0.0984 < 09 0.1009 < 07.5 0.1128 on test L1.
 
 The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also selectable in the Gradio UI as **Image-only baseline** (`--image-only-checkpoint`): the Develop sliders are disabled, one rendition is generated, and the comparison viewer hides the A–E chips.
 
@@ -335,11 +335,31 @@ The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also 
 - Gradio: `--expert-only-checkpoint` adds it as **Expert-only baseline** — Develop sliders disabled, but all five expert renditions are generated (the expert id *does* change the output).
 - Package: `architecture_name: expert_conditioned_unet`, `conditioning: expert_only`, `expert_count`, `expert_embedding_dim`; preference order/mean/std kept as metadata for the shared loader.
 
-### Verification so far
+### Result (available subset, re-run 2026-12-05)
 
-The notebook was executed end-to-end at smoke scale (2 epochs, 4 batches/epoch, artifacts redirected to a scratch directory): model builds, trains through `FiveKTrainer`, output depends on `E` (max |Δ| 1.1e-3 after 8 optimiser steps), a completely different preference vector leaves the output bit-identical, the package reloads through `ColorGrader`, and the three-way comparison against the M0 and M3 checkpoints runs. Unit tests cover the model contract, the dispatcher, the parameter budget, the package round-trip, the trainer, and the UI wiring (39 tests total).
+| Quantity | Value |
+| --- | ---: |
+| Records (train / val / test) | 614 / 158 / 194 |
+| Trainable parameters | 1,942,969 (+358 vs M0, 98,170 below M3) |
+| Epochs | 51 run of 60 requested (early stop, patience 12) |
+| Best epoch | 39 |
+| Best validation masked L1 | 0.088892 |
+| **Test masked L1** | **0.096368** |
+| **Test masked PSNR** | **18.981 dB** |
+| Expert A / E test L1 | 0.0997 / 0.0931 |
+| Mean epoch time | 43.56 s |
+| Seeds | 1 |
 
-**Status:** implemented and smoke-verified; **no full training run yet**, so there is no result to report. Target run: `colorengarde-train --config conf/train_expert_only.yaml` equivalent through the notebook, then compare `experiment_summary.json` against 07.5 and 08.
+| Metric | 07.5 (X) | 07.6 (X, E) | Δ (07.6 − 07.5) |
+| --- | ---: | ---: | ---: |
+| Test masked L1 | 0.112792 | 0.096368 | **−0.016424** (14.6% lower) |
+| Test masked PSNR | 17.8489 dB | 18.981 dB | **+1.132 dB** |
+
+Against the fully conditioned model (08, 0.091750) the expert-only model is 0.004618 (5.0%) worse: knowing *which* expert explains part of the gap, the seven Develop values explain the rest. All three use one seed, so a ~0.003 L1 difference is the noise floor.
+
+Package: `outputs/checkpoints/best_expert_only_model.pt`; W&B run `rqd1efk0`. Unit tests cover the model contract, the dispatcher, the parameter budget, the package round-trip, the trainer and the UI wiring (49 tests in the suite).
+
+**Status:** complete for the available subset. The earlier smoke verdict (pipeline works) stands; this is the first trained number for the rung.
 
 ## Notebook 08.1 — Expert-only semantic: (X, E) + SegFormer (M6)
 
@@ -371,24 +391,45 @@ The notebook was executed end-to-end at smoke scale (2 epochs, 4 batches/epoch, 
 - Package: `architecture_name: expert_semantic_conditioned_unet`, `conditioning: expert_only_semantic`, plus `segformer_model_name`, `semantic_input_size`, `expert_count`, `expert_embedding_dim`. The loader adds the SegFormer keys for any architecture name containing `semantic`.
 - Gradio: `--expert-semantic-checkpoint` → **"Expert-only semantic"** (sliders disabled, five expert renditions, the prior is part of the model).
 
-### Verification so far
+### Result (available subset, re-run 2026-12-05)
 
-Executed end-to-end at smoke scale (2 epochs, 4 batches/epoch, scratch output dir): split check against Notebook 07.6 passes, model builds with a frozen prior, trains through `FiveKTrainer`, test scoring and the M1/M4 three-way comparison run, package round-trips through `ColorGrader` with expert switching live and preferences inert. Unit tests cover the contract, the frozen branch, the encoder-1-only fusion (equal to a hand-built fusion path), equivalence of the expert transform with M1's, the parameter budget, M4 remaining unchanged, package round-trip, trainer integration, and the UI label.
+| Quantity | Value |
+| --- | ---: |
+| Records (train / val / test) | 614 / 158 / 194 |
+| Trainable parameters | 1,945,961 (+2,992 over M1; 98,170 below M4) |
+| Epochs | 52 run of 60 requested (early stop, patience 12) |
+| Best epoch | 40 |
+| Best validation masked L1 | 0.083235 |
+| **Test masked L1** | **0.098377** |
+| **Test masked PSNR** | **18.783 dB** |
+| Expert A / E test L1 | 0.0941 / 0.0949 |
+| Mean epoch time | 66.36 s (vs 43.56 s for M1) |
+| Seeds | 1 |
 
-**Status:** implemented and smoke-verified; **no full training run yet**, so there is no M1 → M6 result to report.
+| Metric | M1 (X, E) | M6 (X, E + prior) | Δ |
+| --- | ---: | ---: | ---: |
+| Test masked L1 | 0.096368 | 0.098377 | **+0.002009 worse** |
+| Test masked PSNR | 18.981 dB | 18.783 dB | **−0.198 dB** |
+| Mean epoch time | 43.56 s | 66.36 s | **+22.8 s** |
+
+The frozen prior did not help the expert-conditioned model either: 0.002 worse on test L1 at +52% epoch time, with M6's *validation* loss lower (0.0832 vs 0.0889) — the same train/validation-vs-test inversion the fully conditioned pair shows (08 vs 09). For context, M6 is 0.0025 better than M4 (0.100871): on this subset the semantic prior cost the fully conditioned model more than the seven Develop values would have gained back.
+
+Package: `outputs/checkpoints/best_expert_semantic_model.pt`; W&B run `qj0v6l6z`.
+
+**Status:** complete for the available subset. As with 09, this is a negative result for the semantic branch, not a bug: report it as such.
 
 ## Notebook 08 — Conditioned Full Training, Selection, and Held-out Evaluation
 
 **File:** `08_conditioned_full_training_and_evaluation.ipynb`
 **Purpose:** Train \(f_\theta(X,P,E)\) on the training split, select the checkpoint on validation masked L1, then evaluate that checkpoint exactly once on the held-out test split.
 
-**Now a thin driver over the package.** The notebook validates manifests with `colorengarde.data.manifest` / `.splitting`, loads `PreferenceNormalization`, builds the `FiveKConditionedDataset` and loaders, instantiates `colorengarde.models.ConditionedUNet`, and delegates training, early stopping, checkpointing, and logging to `colorengarde.training.FiveKTrainer`. Test evaluation uses `colorengarde.training.evaluate.evaluate_model`, cross-checked against per-sample `batch_metrics`. All hyperparameters come from `conf/train.yaml`; nothing about the model or schedule is hard-coded in the notebook any more. Optional Weights & Biases logging is driven by `experiment.wandb`.
+**Now a thin driver over the package.** The notebook validates manifests with `colorengarde.data.manifest` / `.splitting`, loads `PreferenceNormalization`, builds the `FiveKConditionedDataset` and loaders, instantiates `colorengarde.models.ConditionedUNet`, and delegates training, early stopping, checkpointing, and logging to `colorengarde.training.FiveKTrainer`. Test evaluation uses `colorengarde.training.evaluate.evaluate_model`, cross-checked against per-sample `batch_metrics`. All hyperparameters come from `conf/train.yaml`; the notebook still instantiates `ConditionedUNet` directly, so the `architecture` key is not honoured here (see the audit), but the schedule is. Optional Weights & Biases logging is driven by `experiment.wandb`.
 
 Environment overrides for smoke runs: `FIVEK_PROJECT_ROOT`, `FIVEK_CONFIG_PATH`, `FIVEK_NUM_EPOCHS`, `FIVEK_MAX_TRAIN_BATCHES`, `FIVEK_WANDB`, `FIVEK_OUTPUT_DIR`, `FIVEK_PACKAGE_PATH`.
 
 ### Measured result (available subset)
 
-Produced by the earlier self-contained version of this notebook; the migration changed the code path, not the data, split, or schedule, and the migrated notebook was re-executed end-to-end at smoke scale.
+Produced by the migrated notebook under the shared trainer (`FiveKTrainer`), re-run on 2026-12-05. The earlier self-contained run (62 epochs, test L1 0.084386) is superseded; its raw checkpoint survives as `best_conditioned_unet.pt` but is no longer the run of record.
 
 | Quantity | Value |
 | --- | ---: |
@@ -396,13 +437,16 @@ Produced by the earlier self-contained version of this notebook; the migration c
 | Trainable parameters | 2,041,139 |
 | Records (train / val / test) | 614 / 158 / 194 |
 | Sources (train / val / test) | 126 / 32 / 40 |
-| Best epoch | 62 |
-| Best validation masked L1 | 0.085038 |
-| **Test masked L1** | **0.084386** |
-| **Test masked PSNR** | **20.0388 dB** |
-| Mean epoch time | 41.34 s |
+| Epochs | 50 run of 60 requested (early stop, patience 12) |
+| Best epoch | 38 |
+| Best validation masked L1 | 0.085491 |
+| **Test masked L1** | **0.091750** |
+| **Test masked PSNR** | **19.3738 dB** |
+| Expert A / E test L1 | 0.0882 / 0.0901 |
+| Mean epoch time | 43.16 s |
+| Seeds | 1 |
 
-Artifacts: `outputs/experiments/notebook08_conditioned_full_training/` (`best_conditioned_unet.pt`, previews from several test offsets) and the deployment package `outputs/checkpoints/best_model_package.pt`.
+Artifacts: `outputs/experiments/notebook08_conditioned_full_training/` (`best_checkpoint.pt` = this run; `best_conditioned_unet.pt` = the superseded 62-epoch raw checkpoint) and the deployment package `outputs/checkpoints/best_model_package.pt` (best epoch 38). W&B run `3by37er7`.
 
 Protocol: validation selects the checkpoint, test is read once, all five expert renditions of a source stay in one split. These are 200-source numbers — not a generalization claim about FiveK.
 
@@ -416,7 +460,9 @@ Protocol: validation selects the checkpoint, test is read once, all five expert 
 - Records the source checkpoint and its SHA-256 so the artifact is traceable.
 - Runs the 194-pair test split and writes `inference_summary.json` plus per-sample metrics and a preview strip.
 
-**Measured result:** test masked L1 0.084386, PSNR 20.0388 dB, 194 pairs / 40 sources — identical to the Notebook 08 numbers above, as expected.
+**Measured result (pre-retrain):** test masked L1 0.084386, PSNR 20.0388 dB, 194 pairs / 40 sources — matching the *62-epoch* Notebook 08 run, because the notebook scores `best_conditioned_unet.pt`.
+
+That record is now stale: Notebook 08 was re-run (50 epochs, test L1 0.091750) and the notebook's provenance guard compares inference against the live summary, so a run today stops at `RuntimeError: Inference does not reproduce the Notebook 08 test metrics`. Point it at `best_checkpoint.pt` (or relax the guard) and re-run before citing an inference number.
 
 **Status:** Complete.
 
@@ -434,26 +480,28 @@ Protocol: validation selects the checkpoint, test is read once, all five expert 
 
 | Metric | Notebook 08 (Conditioned) | Notebook 09 (Semantic) | Δ (09 − 08) |
 | --- | ---: | ---: | ---: |
-| Best epoch | 62 | 54 | −8 |
-| Best validation masked L1 | 0.085038 | 0.085874 | +0.000836 |
-| Test masked L1 | 0.084386 | 0.103028 | **+0.018642** |
-| Test masked PSNR | 20.0388 dB | 18.4743 dB | **−1.5645 dB** |
-| Expert A test L1 | 0.080674 | 0.100680 | +0.020006 |
-| Expert E test L1 | 0.084517 | 0.101046 | +0.016529 |
-| Mean epoch time | 41.34 s | 66.36 s | +25.02 s |
+| Best epoch | 38 | 38 | 0 |
+| Best validation masked L1 | 0.085491 | 0.090805 | +0.005314 |
+| Test masked L1 | 0.091750 | 0.100871 | **+0.009121** |
+| Test masked PSNR | 19.3738 dB | 18.434 dB | **−0.940 dB** |
+| Expert A test L1 | 0.088233 | 0.105005 | +0.016772 |
+| Expert E test L1 | 0.090134 | 0.095682 | +0.005548 |
+| Mean epoch time | 43.16 s | 69.65 s | +26.49 s |
 
-Source: `outputs/experiments/notebook09_semantic_conditioned_full_training/notebook08_vs_notebook09_comparison.csv`.
+Both columns are now the same code path (migrated notebooks on `FiveKTrainer`, `conf/train.yaml` and `conf/train_semantic.yaml`, 60-epoch budget). An earlier pair of runs (08 0.084386 at epoch 62, 09 0.103028 at epoch 54) was produced by two different training loops and is superseded.
 
-The semantic variant is slower and clearly worse in test reconstruction at equal width. Validation losses are nearly tied, so this is not obviously a patience artifact. The honest reading: on 198 sources with 256×256 crops, a frozen 512-px ADE20k prior does not add usable signal, and its extra cost is real. Keep it as a documented negative result; do not present it as an improvement.
+Source: `outputs/experiments/notebook09_semantic_conditioned_full_training/` (`experiment_summary.json`, `notebook08_vs_notebook09_comparison.csv`); W&B run `mcb6wat1`.
 
-**Status:** migrated onto the shared training path. Hyperparameters come from `conf/train_semantic.yaml` and training runs through `FiveKTrainer`, so the checkpoint, `training_history.csv`, per-sample test CSV, summary and W&B logging are produced by the same code as Notebooks 07.5, 07.6, 08 and 08.1. The result table above came from the notebook's previous, notebook-local loop (hard-coded values, its own ReduceLROnPlateau); the migrated notebook has only been smoke-run (2 epochs, 4 batches, output and package redirected to a scratch directory). Re-run Notebooks 08 and 09 under the shared trainer before quoting a Δ.
+The semantic variant is slower and worse in test reconstruction at equal width, while its *validation* loss is higher too (0.0908 vs 0.0855) — so with the 60-epoch budget the earlier "validation nearly tied" reading no longer holds. The honest reading: on 198 sources with 256×256 crops, a frozen 512-px ADE20k prior does not add usable signal, and its extra cost is real. The same pattern shows in the preference-free pair (08.1 vs 07.6). Keep it as a documented negative result; do not present it as an improvement.
+
+**Status:** re-run on 2026-12-05 under the shared trainer, and the table above is that run. One caveat about the saved outputs: the file's last recorded execution ended in a device-mismatch error in the packaging round-trip (`load_model_package` defaulted to CPU); the cell has since been fixed, so the notebook's saved outputs are stale and its final two sections (ColorGrader acceptance, 08-vs-09 table) did not execute in that session. The package was still written, because the save precedes the failing load.
 
 ## Notebook 09.5 — Inference with the Notebook 09 Model
 
 **File:** `09.5_inference_with_notebook09_semantic_model.ipynb`
 **Purpose:** Same inference-only protocol as 08.5, against `outputs/checkpoints/best_semantic_model_package.pt`.
 
-**Measured result:** test masked L1 0.103028, PSNR 18.4743 dB, 194 pairs / 40 sources, best epoch 54 — matching Notebook 09.
+**Measured result (pre-retrain):** test masked L1 0.103028, PSNR 18.4743 dB, 194 pairs / 40 sources, best epoch 54 — matching the 54-epoch Notebook 09 run that `best_semantic_model_package.pt` used to hold. Notebook 09 has since been re-run (best epoch 38, test L1 0.100871) and rewrote that package, so this inference record is stale; re-run the notebook to refresh it.
 
 **Status:** Complete.
 
@@ -482,19 +530,19 @@ Added after the notebooks were first written; new experiments should use it inst
 | 7 | Notebook 05 | Dataset and DataLoaders | Done for subset; package version in use |
 | 8 | Notebook 06 | Color-pipeline diagnostics | Partially completed |
 | 9 | Notebook 07 | U-Net smoke / overfit checks | Completed |
-| 10 | Notebook 07.5 | Image-only baseline (ablation) | **Completed on subset** (test L1 0.1128 vs 0.0844 conditioned) |
-| 10b | Notebook 07.6 | Expert-only baseline (X, E) | Implemented + smoke-verified; full run pending |
-| 10c | Notebook 08.1 | Expert-only semantic M6 (X, E + SegFormer) | Implemented + smoke-verified; full run pending |
-| 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0844) |
-| 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Completed |
-| 13 | Notebook 09 | Semantic-conditioned variant | Migrated to `conf/train_semantic.yaml` + `FiveKTrainer`; earlier result came from the old notebook loop |
-| 14 | Notebook 09.5 | Inference-only rerun of the 09 checkpoint | Completed |
+| 10 | Notebook 07.5 | Image-only baseline (ablation) | **Completed on subset** (test L1 0.1128 vs 0.0918 conditioned) |
+| 10b | Notebook 07.6 | Expert-only baseline (X, E) | **Completed on subset** (test L1 0.0964, 51 epochs) |
+| 10c | Notebook 08.1 | Expert-only semantic M6 (X, E + SegFormer) | **Completed on subset** (test L1 0.0984, 52 epochs) |
+| 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0918, best epoch 38) |
+| 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Inference record predates the retrain; guard now fails until it scores `best_checkpoint.pt` |
+| 13 | Notebook 09 | Semantic-conditioned variant | **Completed on subset** (test L1 0.1009, best epoch 38) |
+| 14 | Notebook 09.5 | Inference-only rerun of the 09 checkpoint | Inference record predates the retrain; re-run to refresh |
 | 15 | Full-dataset training | Scale beyond 200 sources | Blocked on stages 4–6 |
 
 ### Immediate next tasks
 
-1. Record the 08-vs-07.5 comparison (test masked L1 0.0844 conditioned vs 0.1128 image-only) in the experiment write-up, and re-run both with a second seed if the budget allows before treating the gap as settled.
-2. Re-run Notebooks 08 and 09 under the shared trainer (both are now config-driven: `conf/train.yaml` and `conf/train_semantic.yaml`) before quoting the 08-vs-09 delta; the existing table mixes two training code paths.
+1. Write up the five-model ladder from the 2026-12-05 re-runs (08 0.0918 · 07.6 0.0964 · 08.1 0.0984 · 09 0.1009 · 07.5 0.1128 test masked L1), and add a second seed before treating differences below ~0.003 L1 as real.
+2. Refresh the two stale inference records: point 08.5 at `best_checkpoint.pt` (it currently scores the superseded 62-epoch `best_conditioned_unet.pt` and trips its own guard) and re-run 09.5 after the 09 retrain. Re-run Notebook 09's last two sections too, since its saved outputs stop at the fixed device error.
 3. Start the full download (`python src/scripts/download_fivek_full.py`). This is the only remaining input gate.
 4. Re-run Notebook 03 against the full file inventory and audit eligible counts per expert.
 5. Update Notebook 04 paths and validate the 1024/1536 maximum-dimension 16-bit storage policy on the pilot before preprocessing 5,000 sources at full resolution.
