@@ -66,7 +66,7 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
         kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
         if "semantic_input_size" in payload:
             kwargs["semantic_input_size"] = int(payload["semantic_input_size"])
-    if architecture == "segformer_unet_conditioned":
+    if architecture.startswith("segformer_unet"):
         # The transformer encoder is rebuilt from its hub name; its weights are in the
         # state dict, but the module structure has to be constructed first.
         if "segformer_model_name" not in payload:
@@ -75,6 +75,9 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
             )
         kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
         kwargs["encoder_trainable"] = str(payload.get("encoder_trainable", "frozen"))
+    if architecture == "segformer_unet_detail_conditioned":
+        # The detail pathway width is architectural: it changes the refine-block shapes.
+        kwargs["detail_channels"] = int(payload.get("detail_channels", 8))
     model = model_class(**kwargs)
     model.load_state_dict(payload["model_state_dict"])
     model.to(device)

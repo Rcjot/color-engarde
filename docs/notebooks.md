@@ -35,6 +35,7 @@ Two things to keep in mind while reading this document:
 | 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`)                        |
 | 09         | fully migrated: data, normalization, model, `FiveKTrainer`, packaging, plus the ADE20k label-map panel |
 | 10         | fully migrated: config, data, model, `FiveKTrainer`, packaging; architecture/conditioning checks inline |
+| 10.1       | same driver with `segformer_unet_detail_conditioned`; adds detail-pathway shape/fusion checks           |
 
 New work should import from the package instead of copying cells.
 
@@ -520,7 +521,46 @@ The semantic variant is slower and worse in test reconstruction at equal width, 
 - Artifacts: `outputs/experiments/notebook10_segformer_unet/` (`experiment_summary.json`, `training_history.csv`, `test_per_*_metrics.csv`, preview panel, `m3_m4_m7_comparison.csv`), package at `outputs/checkpoints/best_segformer_unet_package.pt`. Gradio: `--segformer-unet-checkpoint`.
 - Design notes and limitations: `docs/model_m7_segformer_unet.md`.
 
-**Status:** experiment scaffolded and verified end-to-end on a 1-epoch, 2-batch smoke run (notebook cells executed as a script); no full 60-epoch run recorded yet, so there are no M7 metrics to quote. Do not report M7 as better or worse until the run completes.
+### Measured result (full 60-epoch run)
+
+| Metric | M3 (Notebook 08) | M4 (Notebook 09) | **M7 (Notebook 10)** |
+| --- | ---: | ---: | ---: |
+| Trainable parameters | 2,041,139 | 2,044,131 | 1,288,355 |
+| Best epoch | 38 | 38 | 50 |
+| Best validation masked L1 | 0.085491 | 0.090805 | **0.076718** |
+| Test masked L1 | 0.091750 | 0.100871 | **0.088990** |
+| Test masked PSNR | 19.374 dB | 18.434 dB | 19.357 dB |
+| Expert A test L1 | 0.088233 | 0.105005 | 0.088062 |
+| Expert E test L1 | 0.090134 | 0.095682 | 0.088373 |
+| Mean epoch time | 43.16 s | 69.65 s | 64.93 s |
+
+Source: `outputs/experiments/notebook10_segformer_unet/` (`experiment_summary.json`, `m3_m4_m7_comparison.csv`).
+
+Read this carefully rather than as a win: M7's masked L1 is lower than M3's at every
+level (validation, test, both experts) while PSNR is marginally *worse* (−0.017 dB), and
+the generated renditions look **blurry** — the usual failure mode of optimising a pixel
+mean. Lower L1 with worse perceived sharpness is consistent with the model producing a
+smoothed prediction, so the metric gain does not establish better photographic quality.
+That observation is what Notebook 10.1 (M7.1, high-resolution detail skip) exists to test.
+
+**Status:** full 60-epoch run complete (best epoch 50). M7 is not yet adopted over M3: the
+L1 improvement is real on this split, the sharpness regression is visible, and no
+perceptual metric has been recorded.
+
+## Notebook 10.1 — SegFormer Encoder + Detail Skip (M7.1)
+
+**File:** `10.1_segformer_unet_detail.ipynb`
+**Config:** `conf/train_segformer_unet_detail.yaml` (`architecture: segformer_unet_detail_conditioned`)
+**Purpose:** Test whether a high-resolution convolutional detail pathway improves M7.
+
+- Additive rung: `SegformerUNetDetailConditioned` subclasses M7 and adds two detail maps computed **from the RGB input** — `detail_half` (`avg_pool(2)` + double conv, `H/2`) and `detail_full` (double conv at native resolution, `H`). They are concatenated into the two final decoder fusion blocks (`refine_mid`, `refine_full`), widened from 32 to 40 input channels.
+- Detail branch is unconditioned and no FiLM stage is added: the FiLM set is exactly M7's. Encoder stays frozen. Everything else (data, split, crops, loss, optimizer, schedule, seed, checkpoint rule) is M7.
+- Parameters: +6,256 trainable over M7 (1,294,611 vs 1,288,355 at `base_channels=16`), frozen backbone 3,319,392 unchanged.
+- Notebook adds detail-pathway checks (map shapes, fusion-site capture via forward hooks, FiLM-set identity) before training; the comparison table covers M3, M4, M7 and M7.1.
+- Artifacts: `outputs/experiments/notebook10_1_segformer_unet_detail/`, package `outputs/checkpoints/best_segformer_unet_detail_package.pt`. Gradio: `--segformer-unet-checkpoint` (labelled "SegFormer U-Net").
+- Design notes: `docs/model_m7_1_segformer_unet_detail.md`.
+
+**Status:** implemented and verified (14 new tests + 1-epoch smoke run through the notebook cells); no full run recorded yet. The research question is narrow — does the detail skip reduce masked L1 vs M7 — and a negative result is a perfectly good outcome.
 
 ---
 

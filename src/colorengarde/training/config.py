@@ -63,11 +63,13 @@ class TrainingConfig:
         "expert_semantic_conditioned_unet",
         "image_only_unet",
         "segformer_unet_conditioned",
+        "segformer_unet_detail_conditioned",
         "semantic_conditioned_unet",
     ] = "conditioned_unet_film"
     patch_size: int = 256
     base_channels: int = 16
     condition_dim: int = 64
+    detail_channels: int = 8
     batch_size: int = 4
     learning_rate: float = 2e-4
     weight_decay: float = 1e-5

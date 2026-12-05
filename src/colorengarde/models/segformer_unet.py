@@ -46,13 +46,21 @@ def _load_encoder(model_name: str) -> SegformerModel:
 
     import logging
 
-    logger = logging.getLogger("transformers.modeling_utils")
-    previous_level = logger.level
-    logger.setLevel(logging.ERROR)
+    # ``transformers.modeling_utils`` prints the UNEXPECTED ``decode_head.*`` keys;
+    # ``transformers.distributed.tensor_parallel`` warns that the model was not sharded.
+    # Neither is a problem for this single-GPU model, and both are emitted on every
+    # construction, so quiet them for the duration of the load only. A genuine key
+    # mismatch still fails at ``load_state_dict`` time.
+    names = ("transformers.modeling_utils", "transformers.distributed.tensor_parallel")
+    loggers = [logging.getLogger(name) for name in names]
+    previous_levels = [logger.level for logger in loggers]
+    for logger in loggers:
+        logger.setLevel(logging.ERROR)
     try:
         return SegformerModel.from_pretrained(model_name)
     finally:
-        logger.setLevel(previous_level)
+        for logger, level in zip(loggers, previous_levels):
+            logger.setLevel(level)
 
 
 def _encoder_stage_modules(encoder: nn.Module) -> list[nn.Module]:

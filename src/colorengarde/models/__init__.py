@@ -10,6 +10,7 @@ from .unet import (
     SemanticConditionedUNet,
 )
 from .segformer_unet import SegformerUNetConditioned
+from .segformer_unet_detail import SegformerUNetDetailConditioned
 
 __all__ = [
     "FiLM",
@@ -19,5 +20,6 @@ __all__ = [
     "ExpertSemanticConditionedUNet",
     "ImageOnlyUNet",
     "SegformerUNetConditioned",
+    "SegformerUNetDetailConditioned",
     "SemanticConditionedUNet",
 ]
