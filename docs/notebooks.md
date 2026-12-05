@@ -423,6 +423,7 @@ Protocol: validation selects the checkpoint, test is read once, all five expert 
 ## Notebook 09 — Semantic-Conditioned Full Training and Evaluation (experiment)
 
 **File:** `09_semantic_conditioned_full_training_and_evaluation.ipynb`
+**Config:** `conf/train_semantic.yaml` (`architecture: semantic_conditioned_unet`)
 **Purpose:** Test whether a frozen semantic prior helps the conditioned model.
 
 - `SemanticConditionedUNet` subclasses `ConditionedUNet`: a frozen SegFormer-B0 (ADE20k, 512 px input) produces class probabilities, which are projected to `base_channels` and fused into the first encoder stage; the FiLM path is unchanged.
@@ -445,7 +446,7 @@ Source: `outputs/experiments/notebook09_semantic_conditioned_full_training/noteb
 
 The semantic variant is slower and clearly worse in test reconstruction at equal width. Validation losses are nearly tied, so this is not obviously a patience artifact. The honest reading: on 198 sources with 256×256 crops, a frozen 512-px ADE20k prior does not add usable signal, and its extra cost is real. Keep it as a documented negative result; do not present it as an improvement.
 
-**Status:** Complete for the available subset. It uses the package's `SemanticConditionedUNet`, `save_model_package`, and `ColorGrader`, but still runs its own epoch loop with hard-coded hyperparameters, so its numbers came from a different training code path than Notebook 08's current one. Migration to `conf/` + `FiveKTrainer` is pending.
+**Status:** migrated onto the shared training path. Hyperparameters come from `conf/train_semantic.yaml` and training runs through `FiveKTrainer`, so the checkpoint, `training_history.csv`, per-sample test CSV, summary and W&B logging are produced by the same code as Notebooks 07.5, 07.6, 08 and 08.1. The result table above came from the notebook's previous, notebook-local loop (hard-coded values, its own ReduceLROnPlateau); the migrated notebook has only been smoke-run (2 epochs, 4 batches, output and package redirected to a scratch directory). Re-run Notebooks 08 and 09 under the shared trainer before quoting a Δ.
 
 ## Notebook 09.5 — Inference with the Notebook 09 Model
 
@@ -486,14 +487,14 @@ Added after the notebooks were first written; new experiments should use it inst
 | 10c | Notebook 08.1 | Expert-only semantic M6 (X, E + SegFormer) | Implemented + smoke-verified; full run pending |
 | 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0844) |
 | 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Completed |
-| 13 | Notebook 09 | Semantic-conditioned variant | Completed on subset; worse than 08 |
+| 13 | Notebook 09 | Semantic-conditioned variant | Migrated to `conf/train_semantic.yaml` + `FiveKTrainer`; earlier result came from the old notebook loop |
 | 14 | Notebook 09.5 | Inference-only rerun of the 09 checkpoint | Completed |
 | 15 | Full-dataset training | Scale beyond 200 sources | Blocked on stages 4–6 |
 
 ### Immediate next tasks
 
 1. Record the 08-vs-07.5 comparison (test masked L1 0.0844 conditioned vs 0.1128 image-only) in the experiment write-up, and re-run both with a second seed if the budget allows before treating the gap as settled.
-2. Migrate Notebook 09 onto `conf/` + `FiveKTrainer` so both variants share one code path before any re-run.
+2. Re-run Notebooks 08 and 09 under the shared trainer (both are now config-driven: `conf/train.yaml` and `conf/train_semantic.yaml`) before quoting the 08-vs-09 delta; the existing table mixes two training code paths.
 3. Start the full download (`python src/scripts/download_fivek_full.py`). This is the only remaining input gate.
 4. Re-run Notebook 03 against the full file inventory and audit eligible counts per expert.
 5. Update Notebook 04 paths and validate the 1024/1536 maximum-dimension 16-bit storage policy on the pilot before preprocessing 5,000 sources at full resolution.

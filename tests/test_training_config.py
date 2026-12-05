@@ -140,3 +140,40 @@ def test_wandb_offline_run_writes_local_files(tmp_path):
         (tmp_path / "experiment_metadata.json").read_text(encoding="utf-8")
     )
     assert saved["experiment_config"]["experiment"]["wandb"]["enabled"] is True
+
+
+def test_every_committed_config_loads_and_shares_the_schema():
+    """Each conf/*.yaml must resolve through the same schema and name a real architecture.
+
+    Notebooks differ only in `architecture`/`output_dir`/W&B metadata; a config with a
+    missing or extra key would silently change how a run is trained.
+    """
+    from dataclasses import asdict, fields
+    from pathlib import Path
+
+    from colorengarde.models.registry import MODEL_REGISTRY
+
+    paths = sorted(Path("conf").glob("*.yaml"))
+    assert paths, "no configuration files found under conf/"
+
+    hyperparam_keys = {f.name for f in fields(TrainingConfig)}
+    experiment_keys = {f.name for f in fields(ExperimentConfig)}
+
+    architectures = set()
+    for path in paths:
+        spec = load_experiment_config(str(path))
+        assert set(asdict(spec.hyperparams)) == hyperparam_keys, path
+        assert set(asdict(spec.experiment)) == experiment_keys, path
+        assert spec.hyperparams.architecture in MODEL_REGISTRY, (path, spec.hyperparams.architecture)
+        architectures.add(spec.hyperparams.architecture)
+
+    # The ladder notebooks are expected to have a config each; this catches a notebook
+    # that is migrated in code but left without a YAML (or vice versa).
+    for expected in (
+        "conditioned_unet_film",
+        "expert_conditioned_unet",
+        "expert_semantic_conditioned_unet",
+        "image_only_unet",
+        "semantic_conditioned_unet",
+    ):
+        assert expected in architectures, f"no conf/*.yaml selects {expected}"
