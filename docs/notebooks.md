@@ -7,7 +7,7 @@ This project explores supervised image-to-image learning for automatic photo col
 The model receives an original photograph, seven Lightroom Develop preferences, and an expert identity. It predicts an edited RGB photograph resembling the corresponding expert rendition:
 
 \[
-\hat{Y}=f_\theta(X,P,E)
+\hat{Y}=f\_\theta(X,P,E)
 \]
 
 Where:
@@ -25,15 +25,16 @@ Two things to keep in mind while reading this document:
 1. **Every measured number below comes from the 200-source "available subset", not from the official 5,000-photograph dataset.** The full dataset has not been downloaded or preprocessed yet.
 2. **The reusable code now lives in `src/colorengarde/`.** How much of it each notebook uses:
 
-| Notebook | Package usage |
-| --- | --- |
-| 05, 07 | none — inline dataset/model, kept as the historical pipeline |
-| 08 | fully migrated: data, normalization, model, trainer, evaluation, packaging |
-| 07.5 | package-backed: same cells as 08 plus the `run_model` dispatch for the unconditional model |
-| 07.6 | same driver with `expert_conditioned_unet`; three-way comparison against the 07.5 and 08 checkpoints |
-| 08.1 | same driver with `expert_semantic_conditioned_unet`; paired M1 → M6 comparison, M4 as context |
-| 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`) |
-| 09 | fully migrated: data, normalization, model, `FiveKTrainer`, packaging, plus the ADE20k label-map panel |
+| Notebook   | Package usage                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------ |
+| 05, 07     | none — inline dataset/model, kept as the historical pipeline                                           |
+| 08         | fully migrated: data, normalization, model, trainer, evaluation, packaging                             |
+| 07.5       | package-backed: same cells as 08 plus the `run_model` dispatch for the unconditional model             |
+| 07.6       | same driver with `expert_conditioned_unet`; three-way comparison against the 07.5 and 08 checkpoints   |
+| 08.1       | same driver with `expert_semantic_conditioned_unet`; paired M1 → M6 comparison, M4 as context          |
+| 08.5, 09.5 | package-backed inference (`load_model_package`, `get_model_class`, `constants`)                        |
+| 09         | fully migrated: data, normalization, model, `FiveKTrainer`, packaging, plus the ADE20k label-map panel |
+| 10         | fully migrated: config, data, model, `FiveKTrainer`, packaging; architecture/conditioning checks inline |
 
 New work should import from the package instead of copying cells.
 
@@ -43,20 +44,20 @@ New work should import from the package instead of copying cells.
 
 ### What is actually on disk
 
-| Tier | Location | Records | Notes |
-| --- | --- | ---: | --- |
-| Nine-image pilot | `data/fivek_pilot/MITAboveFiveK/` | 9 sources, 45 renditions | `debug` split; pipeline debugging only |
-| Available subset | `data/fivek_subset/`, `data/processed/fivek_available_subset_shared_input/` | 200 sources, 1,000 renditions | this is what every training run so far used |
-| Full dataset | `data/fivek_full/` | 5,000 sources, 25,000 renditions | **not downloaded** |
+| Tier             | Location                                                                    |                          Records | Notes                                       |
+| ---------------- | --------------------------------------------------------------------------- | -------------------------------: | ------------------------------------------- |
+| Nine-image pilot | `data/fivek_pilot/MITAboveFiveK/`                                           |         9 sources, 45 renditions | `debug` split; pipeline debugging only      |
+| Available subset | `data/fivek_subset/`, `data/processed/fivek_available_subset_shared_input/` |    200 sources, 1,000 renditions | this is what every training run so far used |
+| Full dataset     | `data/fivek_full/`                                                          | 5,000 sources, 25,000 renditions | **not downloaded**                          |
 
 The manifests reflect the same three levels:
 
-| File | Rows | Sources | `pair_available` | `conditioned_training_eligible` |
-| --- | ---: | ---: | ---: | ---: |
-| `fivek_subset_manifest.csv` (catalog-wide, joined to available files) | 25,000 | 5,000 | 1,000 | 970 |
-| `fivek_available_subset_manifest.csv` | 1,000 | 200 | 1,000 | 970 |
-| `fivek_subset_preprocessed_manifest.csv` | 1,000 | 200 | 1,000 | 970 (995 preprocessing `OK`) |
-| `fivek_subset_group_split.csv` | 966 | 198 | — | train 614 / validation 158 / test 194 |
+| File                                                                  |   Rows | Sources | `pair_available` |       `conditioned_training_eligible` |
+| --------------------------------------------------------------------- | -----: | ------: | ---------------: | ------------------------------------: |
+| `fivek_subset_manifest.csv` (catalog-wide, joined to available files) | 25,000 |   5,000 |            1,000 |                                   970 |
+| `fivek_available_subset_manifest.csv`                                 |  1,000 |     200 |            1,000 |                                   970 |
+| `fivek_subset_preprocessed_manifest.csv`                              |  1,000 |     200 |            1,000 |          970 (995 preprocessing `OK`) |
+| `fivek_subset_group_split.csv`                                        |    966 |     198 |                — | train 614 / validation 158 / test 194 |
 
 `fivek_subset_manifest.csv` already contains all 25,000 catalog records; only 1,000 of them have downloaded image pairs. Scaling up therefore means downloading files and re-running Notebook 04, not rebuilding the manifest.
 
@@ -85,12 +86,12 @@ The utility-managed full dataset is expected to contain 5,000 DNGs and five expe
 
 **Recommended file:** `src/scripts/download_fivek_full.py`
 
-| Split | Expected source photographs |
-| --- | ---: |
-| `train` | 3,500 |
-| `val` | 500 |
-| `test` | 1,000 |
-| **Total** | **5,000** |
+| Split     | Expected source photographs |
+| --------- | --------------------------: |
+| `train`   |                       3,500 |
+| `val`     |                         500 |
+| `test`    |                       1,000 |
+| **Total** |                   **5,000** |
 
 It requests experts `a` through `e`, verifies per-split counts, and checks that combined basenames are unique. The utility's split argument is `val` (not `validation`), and existing local files are skipped, so re-running resumes a partial download. Keep `src/scripts/download_fivek_pilot.py` for the `debug` split.
 
@@ -150,13 +151,13 @@ Responsibilities:
 
 ### Measured results (full catalog, executed)
 
-| Quantity | Value |
-| --- | ---: |
-| Expected expert renditions | 25,000 |
-| Distinct source photographs | 5,000 |
-| Rows in record-level export | 25,000 |
-| Valid active-settings records | 24,204 |
-| Complete seven-control vectors | 24,188 |
+| Quantity                          |  Value |
+| --------------------------------- | -----: |
+| Expected expert renditions        | 25,000 |
+| Distinct source photographs       |  5,000 |
+| Rows in record-level export       | 25,000 |
+| Valid active-settings records     | 24,204 |
+| Complete seven-control vectors    | 24,188 |
 | Catalog-side conditioned-eligible | 24,188 |
 
 Per-expert valid active settings: A 4,276 / B 5,000 / C 5,000 / D 4,928 / E 5,000. Experts A and D must not be excluded wholesale; eligibility is per rendition. A further 16 records fail only the seven-value completeness check.
@@ -177,7 +178,7 @@ Per-expert valid active settings: A 4,276 / B 5,000 / C 5,000 / D 4,928 / E 5,00
 - Match each catalog record to exactly one DNG and one expert TIFF by normalized stem plus expert letter.
 - Require a unique catalog mapping; attach the seven preference fields.
 - Preserve unresolved rows with explicit blocking reasons.
-- Set `conditioned_training_eligible` from *both* catalog-side metadata and file availability.
+- Set `conditioned_training_eligible` from _both_ catalog-side metadata and file availability.
 - Export CSV and JSONL manifests.
 
 **Outputs:** `data/metadata/manifests/fivek_full_manifest.csv` and `.jsonl` — **not yet generated** (needs the full download).
@@ -222,13 +223,13 @@ Test a storage-conscious 16-bit policy on the existing pilot: maximum dimensions
 - Return input image, `[7]` preference vector, expert ID, target, validity mask, identifiers.
 - Apply synchronized crops to input, target, and mask.
 
-| Component | Shape / type |
-| --- | --- |
-| Input image | `[3, H, W]` |
-| Develop preferences | `[7]` |
-| Expert ID | Integer 0–4 |
-| Target image | `[3, H, W]` |
-| Validity mask | `[1, H, W]` |
+| Component           | Shape / type |
+| ------------------- | ------------ |
+| Input image         | `[3, H, W]`  |
+| Develop preferences | `[7]`        |
+| Expert ID           | Integer 0–4  |
+| Target image        | `[3, H, W]`  |
+| Validity mask       | `[1, H, W]`  |
 
 These behaviors now live in the package — `colorengarde.data.dataset.FiveKConditionedDataset`, `load_rgb_tiff`, `crop_triplet`, `pad_minimum`, `make_dataloader` — and `colorengarde.data.normalization.PreferenceNormalization` owns the normalization statistics. Notebook 05 kept its inline copy; Notebook 08 imports the package versions.
 
@@ -265,7 +266,7 @@ The notebook still defines `DoubleConv`, `FiLM`, and `ConditionedUNet` inline; t
 **Config:** `conf/train_image_only.yaml`
 **W&B run:** https://forge.coreweave.com/wandb/joshuardh-mindanao-state-university/color-engarde/runs/fz4smztr
 
-**Purpose:** the mandatory conditioning ablation from AGENTS §6.7 — train \(g_\phi(X)\) with no preference vector and no expert ID, on the *same* 614 / 158 / 194 records and the same schedule as Notebook 08, then compare held-out masked L1 and PSNR.
+**Purpose:** the mandatory conditioning ablation from AGENTS §6.7 — train \(g\_\phi(X)\) with no preference vector and no expert ID, on the _same_ 614 / 158 / 194 records and the same schedule as Notebook 08, then compare held-out masked L1 and PSNR.
 
 Why it exists: five renditions share one input image, so an unconditional model can learn the marginal across experts. Without this baseline, Notebook 08's numbers cannot be attributed to conditioning.
 
@@ -278,26 +279,26 @@ Implemented as a package driver, like Notebook 08:
 
 ### Result (available subset)
 
-| Quantity | Value |
-| --- | ---: |
-| Trainable parameters | 1,942,611 (conditioned: 2,041,139 → ratio 1.0507) |
-| Records (train / val / test) | 614 / 158 / 194 |
-| Sources (train / val / test) | 126 / 32 / 40 |
-| Epochs | 41 run of 60 requested (early stop, patience 12) |
-| Best epoch | 29 |
-| Best validation masked L1 | 0.090592 |
-| **Test masked L1** | **0.112792** |
-| **Test masked PSNR** | **17.8489 dB** |
-| Seeds | 1 |
+| Quantity                     |                                             Value |
+| ---------------------------- | ------------------------------------------------: |
+| Trainable parameters         | 1,942,611 (conditioned: 2,041,139 → ratio 1.0507) |
+| Records (train / val / test) |                                   614 / 158 / 194 |
+| Sources (train / val / test) |                                     126 / 32 / 40 |
+| Epochs                       |  41 run of 60 requested (early stop, patience 12) |
+| Best epoch                   |                                                29 |
+| Best validation masked L1    |                                          0.090592 |
+| **Test masked L1**           |                                      **0.112792** |
+| **Test masked PSNR**         |                                    **17.8489 dB** |
+| Seeds                        |                                                 1 |
 
 ### Comparison with Notebook 08
 
-| Metric | 08 (P, E) | 07.5 (X only) | Δ (07.5 − 08) |
-| --- | ---: | ---: | ---: |
-| Test masked L1 | 0.091750 | 0.112792 | **+0.021042** |
-| Test masked PSNR | 19.3738 dB | 17.8489 dB | **−1.5249 dB** |
+| Metric           |  08 (P, E) | 07.5 (X only) |  Δ (07.5 − 08) |
+| ---------------- | ---------: | ------------: | -------------: |
+| Test masked L1   |   0.091750 |      0.112792 |  **+0.021042** |
+| Test masked PSNR | 19.3738 dB |    17.8489 dB | **−1.5249 dB** |
 
-Reading: on this split, removing the preference vector and expert identity costs about 0.021 masked L1 (~23% relative) and 1.5 dB. The conditioned model is also given the larger capacity, and both runs use a single seed, so the honest summary is *"conditioning helps on the 200-source subset with a 5% capacity advantage and one seed"* — not a general claim. The full ladder is 08 0.0918 < 07.6 0.0964 < 08.1 0.0984 < 09 0.1009 < 07.5 0.1128 on test L1.
+Reading: on this split, removing the preference vector and expert identity costs about 0.021 masked L1 (~23% relative) and 1.5 dB. The conditioned model is also given the larger capacity, and both runs use a single seed, so the honest summary is _"conditioning helps on the 200-source subset with a 5% capacity advantage and one seed"_ — not a general claim. The full ladder is 08 0.0918 < 07.6 0.0964 < 08.1 0.0984 < 09 0.1009 < 07.5 0.1128 on test L1.
 
 The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also selectable in the Gradio UI as **Image-only baseline** (`--image-only-checkpoint`): the Develop sliders are disabled, one rendition is generated, and the comparison viewer hides the A–E chips.
 
@@ -308,14 +309,14 @@ The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also 
 **File:** `07.6_expert_only_baseline_training.ipynb`
 **Config:** `conf/train_expert_only.yaml` (`architecture: expert_conditioned_unet`)
 
-**Purpose:** the middle rung of the conditioning ladder — train `f(X, E)` on the same 614 / 158 / 194 records, split, and schedule as Notebooks 07.5 and 08, so the gain from knowing *which expert* can be separated from the gain from the seven Develop values.
+**Purpose:** the middle rung of the conditioning ladder — train `f(X, E)` on the same 614 / 158 / 194 records, split, and schedule as Notebooks 07.5 and 08, so the gain from knowing _which expert_ can be separated from the gain from the seven Develop values.
 
-| Model | Inputs | Notebook |
-| --- | --- | --- |
-| Plain U-Net (M0) | `X` | 07.5 |
-| **Expert-only** | **`X, E`** | **07.6** |
-| FiLM-conditioned (M3) | `X, P, E` | 08 |
-| Semantic + FiLM (M5) | `X, P, E` + SegFormer | 09 |
+| Model                 | Inputs                | Notebook |
+| --------------------- | --------------------- | -------- |
+| Plain U-Net (M0)      | `X`                   | 07.5     |
+| **Expert-only**       | **`X, E`**            | **07.6** |
+| FiLM-conditioned (M3) | `X, P, E`             | 08       |
+| Semantic + FiLM (M5)  | `X, P, E` + SegFormer | 09       |
 
 ### Implementation
 
@@ -332,30 +333,30 @@ The image-only package (`outputs/checkpoints/best_image_only_model.pt`) is also 
 - `run_model(model, image, preferences, expert_ids)` dispatches on each class's `conditioning_inputs`: `("image",)`, `("image", "expert_ids")`, or `("image", "preferences", "expert_ids")`. Unused arguments are dropped, so a preference vector can never reach this model.
 - `ConditionedUNet` / `SemanticConditionedUNet` / `ImageOnlyUNet` are untouched and keep their contracts.
 - `ColorGrader.predict(image, preferences=None, expert=...)` validates only what the checkpoint consumes; `uses_preferences` / `uses_expert` expose the capability.
-- Gradio: `--expert-only-checkpoint` adds it as **Expert-only baseline** — Develop sliders disabled, but all five expert renditions are generated (the expert id *does* change the output).
+- Gradio: `--expert-only-checkpoint` adds it as **Expert-only baseline** — Develop sliders disabled, but all five expert renditions are generated (the expert id _does_ change the output).
 - Package: `architecture_name: expert_conditioned_unet`, `conditioning: expert_only`, `expert_count`, `expert_embedding_dim`; preference order/mean/std kept as metadata for the shared loader.
 
 ### Result (available subset, re-run 2026-12-05)
 
-| Quantity | Value |
-| --- | ---: |
-| Records (train / val / test) | 614 / 158 / 194 |
-| Trainable parameters | 1,942,969 (+358 vs M0, 98,170 below M3) |
-| Epochs | 51 run of 60 requested (early stop, patience 12) |
-| Best epoch | 39 |
-| Best validation masked L1 | 0.088892 |
-| **Test masked L1** | **0.096368** |
-| **Test masked PSNR** | **18.981 dB** |
-| Expert A / E test L1 | 0.0997 / 0.0931 |
-| Mean epoch time | 43.56 s |
-| Seeds | 1 |
+| Quantity                     |                                            Value |
+| ---------------------------- | -----------------------------------------------: |
+| Records (train / val / test) |                                  614 / 158 / 194 |
+| Trainable parameters         |          1,942,969 (+358 vs M0, 98,170 below M3) |
+| Epochs                       | 51 run of 60 requested (early stop, patience 12) |
+| Best epoch                   |                                               39 |
+| Best validation masked L1    |                                         0.088892 |
+| **Test masked L1**           |                                     **0.096368** |
+| **Test masked PSNR**         |                                    **18.981 dB** |
+| Expert A / E test L1         |                                  0.0997 / 0.0931 |
+| Mean epoch time              |                                          43.56 s |
+| Seeds                        |                                                1 |
 
-| Metric | 07.5 (X) | 07.6 (X, E) | Δ (07.6 − 07.5) |
-| --- | ---: | ---: | ---: |
-| Test masked L1 | 0.112792 | 0.096368 | **−0.016424** (14.6% lower) |
-| Test masked PSNR | 17.8489 dB | 18.981 dB | **+1.132 dB** |
+| Metric           |   07.5 (X) | 07.6 (X, E) |             Δ (07.6 − 07.5) |
+| ---------------- | ---------: | ----------: | --------------------------: |
+| Test masked L1   |   0.112792 |    0.096368 | **−0.016424** (14.6% lower) |
+| Test masked PSNR | 17.8489 dB |   18.981 dB |               **+1.132 dB** |
 
-Against the fully conditioned model (08, 0.091750) the expert-only model is 0.004618 (5.0%) worse: knowing *which* expert explains part of the gap, the seven Develop values explain the rest. All three use one seed, so a ~0.003 L1 difference is the noise floor.
+Against the fully conditioned model (08, 0.091750) the expert-only model is 0.004618 (5.0%) worse: knowing _which_ expert explains part of the gap, the seven Develop values explain the rest. All three use one seed, so a ~0.003 L1 difference is the noise floor.
 
 Package: `outputs/checkpoints/best_expert_only_model.pt`; W&B run `rqd1efk0`. Unit tests cover the model contract, the dispatcher, the parameter budget, the package round-trip, the trainer and the UI wiring (49 tests in the suite).
 
@@ -368,13 +369,13 @@ Package: `outputs/checkpoints/best_expert_only_model.pt`; W&B run `rqd1efk0`. Un
 
 **Purpose:** the semantic counterpart of the expert-only baseline. M6 takes `(X, E)`, keeps M1's expert conditioning unchanged, and adds M4's frozen ADE20k SegFormer prior fused into encoder stage 1. The one difference from M1 is the semantic branch, so the paired M1 → M6 comparison measures what scene structure adds to an expert-conditioned model without preferences.
 
-| Model | Inputs | Prior | Notebook |
-| --- | --- | --- | --- |
-| M0 | `X` | no | 07.5 |
-| M1 | `X, E` | no | 07.6 |
+| Model  | Inputs     | Prior   | Notebook |
+| ------ | ---------- | ------- | -------- |
+| M0     | `X`        | no      | 07.5     |
+| M1     | `X, E`     | no      | 07.6     |
 | **M6** | **`X, E`** | **yes** | **08.1** |
-| M3 | `X, P, E` | no | 08 |
-| M4 | `X, P, E` | yes | 09 |
+| M3     | `X, P, E`  | no      | 08       |
+| M4     | `X, P, E`  | yes     | 09       |
 
 ### Implementation
 
@@ -393,26 +394,26 @@ Package: `outputs/checkpoints/best_expert_only_model.pt`; W&B run `rqd1efk0`. Un
 
 ### Result (available subset, re-run 2026-12-05)
 
-| Quantity | Value |
-| --- | ---: |
-| Records (train / val / test) | 614 / 158 / 194 |
-| Trainable parameters | 1,945,961 (+2,992 over M1; 98,170 below M4) |
-| Epochs | 52 run of 60 requested (early stop, patience 12) |
-| Best epoch | 40 |
-| Best validation masked L1 | 0.083235 |
-| **Test masked L1** | **0.098377** |
-| **Test masked PSNR** | **18.783 dB** |
-| Expert A / E test L1 | 0.0941 / 0.0949 |
-| Mean epoch time | 66.36 s (vs 43.56 s for M1) |
-| Seeds | 1 |
+| Quantity                     |                                            Value |
+| ---------------------------- | -----------------------------------------------: |
+| Records (train / val / test) |                                  614 / 158 / 194 |
+| Trainable parameters         |      1,945,961 (+2,992 over M1; 98,170 below M4) |
+| Epochs                       | 52 run of 60 requested (early stop, patience 12) |
+| Best epoch                   |                                               40 |
+| Best validation masked L1    |                                         0.083235 |
+| **Test masked L1**           |                                     **0.098377** |
+| **Test masked PSNR**         |                                    **18.783 dB** |
+| Expert A / E test L1         |                                  0.0941 / 0.0949 |
+| Mean epoch time              |                      66.36 s (vs 43.56 s for M1) |
+| Seeds                        |                                                1 |
 
-| Metric | M1 (X, E) | M6 (X, E + prior) | Δ |
-| --- | ---: | ---: | ---: |
-| Test masked L1 | 0.096368 | 0.098377 | **+0.002009 worse** |
-| Test masked PSNR | 18.981 dB | 18.783 dB | **−0.198 dB** |
-| Mean epoch time | 43.56 s | 66.36 s | **+22.8 s** |
+| Metric           | M1 (X, E) | M6 (X, E + prior) |                   Δ |
+| ---------------- | --------: | ----------------: | ------------------: |
+| Test masked L1   |  0.096368 |          0.098377 | **+0.002009 worse** |
+| Test masked PSNR | 18.981 dB |         18.783 dB |       **−0.198 dB** |
+| Mean epoch time  |   43.56 s |           66.36 s |         **+22.8 s** |
 
-The frozen prior did not help the expert-conditioned model either: 0.002 worse on test L1 at +52% epoch time, with M6's *validation* loss lower (0.0832 vs 0.0889) — the same train/validation-vs-test inversion the fully conditioned pair shows (08 vs 09). For context, M6 is 0.0025 better than M4 (0.100871): on this subset the semantic prior cost the fully conditioned model more than the seven Develop values would have gained back.
+The frozen prior did not help the expert-conditioned model either: 0.002 worse on test L1 at +52% epoch time, with M6's _validation_ loss lower (0.0832 vs 0.0889) — the same train/validation-vs-test inversion the fully conditioned pair shows (08 vs 09). For context, M6 is 0.0025 better than M4 (0.100871): on this subset the semantic prior cost the fully conditioned model more than the seven Develop values would have gained back.
 
 Package: `outputs/checkpoints/best_expert_semantic_model.pt`; W&B run `qj0v6l6z`.
 
@@ -421,7 +422,7 @@ Package: `outputs/checkpoints/best_expert_semantic_model.pt`; W&B run `qj0v6l6z`
 ## Notebook 08 — Conditioned Full Training, Selection, and Held-out Evaluation
 
 **File:** `08_conditioned_full_training_and_evaluation.ipynb`
-**Purpose:** Train \(f_\theta(X,P,E)\) on the training split, select the checkpoint on validation masked L1, then evaluate that checkpoint exactly once on the held-out test split.
+**Purpose:** Train \(f\_\theta(X,P,E)\) on the training split, select the checkpoint on validation masked L1, then evaluate that checkpoint exactly once on the held-out test split.
 
 **Now a thin driver over the package.** The notebook validates manifests with `colorengarde.data.manifest` / `.splitting`, loads `PreferenceNormalization`, builds the `FiveKConditionedDataset` and loaders, instantiates `colorengarde.models.ConditionedUNet`, and delegates training, early stopping, checkpointing, and logging to `colorengarde.training.FiveKTrainer`. Test evaluation uses `colorengarde.training.evaluate.evaluate_model`, cross-checked against per-sample `batch_metrics`. All hyperparameters come from `conf/train.yaml`; the notebook still instantiates `ConditionedUNet` directly, so the `architecture` key is not honoured here (see the audit), but the schedule is. Optional Weights & Biases logging is driven by `experiment.wandb`.
 
@@ -431,20 +432,20 @@ Environment overrides for smoke runs: `FIVEK_PROJECT_ROOT`, `FIVEK_CONFIG_PATH`,
 
 Produced by the migrated notebook under the shared trainer (`FiveKTrainer`), re-run on 2026-12-05. The earlier self-contained run (62 epochs, test L1 0.084386) is superseded; its raw checkpoint survives as `best_conditioned_unet.pt` but is no longer the run of record.
 
-| Quantity | Value |
-| --- | ---: |
-| Architecture | `conditioned_unet_film`, `base_channels` 16 |
-| Trainable parameters | 2,041,139 |
-| Records (train / val / test) | 614 / 158 / 194 |
-| Sources (train / val / test) | 126 / 32 / 40 |
-| Epochs | 50 run of 60 requested (early stop, patience 12) |
-| Best epoch | 38 |
-| Best validation masked L1 | 0.085491 |
-| **Test masked L1** | **0.091750** |
-| **Test masked PSNR** | **19.3738 dB** |
-| Expert A / E test L1 | 0.0882 / 0.0901 |
-| Mean epoch time | 43.16 s |
-| Seeds | 1 |
+| Quantity                     |                                            Value |
+| ---------------------------- | -----------------------------------------------: |
+| Architecture                 |      `conditioned_unet_film`, `base_channels` 16 |
+| Trainable parameters         |                                        2,041,139 |
+| Records (train / val / test) |                                  614 / 158 / 194 |
+| Sources (train / val / test) |                                    126 / 32 / 40 |
+| Epochs                       | 50 run of 60 requested (early stop, patience 12) |
+| Best epoch                   |                                               38 |
+| Best validation masked L1    |                                         0.085491 |
+| **Test masked L1**           |                                     **0.091750** |
+| **Test masked PSNR**         |                                   **19.3738 dB** |
+| Expert A / E test L1         |                                  0.0882 / 0.0901 |
+| Mean epoch time              |                                          43.16 s |
+| Seeds                        |                                                1 |
 
 Artifacts: `outputs/experiments/notebook08_conditioned_full_training/` (`best_checkpoint.pt` = this run; `best_conditioned_unet.pt` = the superseded 62-epoch raw checkpoint) and the deployment package `outputs/checkpoints/best_model_package.pt` (best epoch 38). W&B run `3by37er7`.
 
@@ -460,7 +461,7 @@ Protocol: validation selects the checkpoint, test is read once, all five expert 
 - Records the source checkpoint and its SHA-256 so the artifact is traceable.
 - Runs the 194-pair test split and writes `inference_summary.json` plus per-sample metrics and a preview strip.
 
-**Measured result (pre-retrain):** test masked L1 0.084386, PSNR 20.0388 dB, 194 pairs / 40 sources — matching the *62-epoch* Notebook 08 run, because the notebook scores `best_conditioned_unet.pt`.
+**Measured result (pre-retrain):** test masked L1 0.084386, PSNR 20.0388 dB, 194 pairs / 40 sources — matching the _62-epoch_ Notebook 08 run, because the notebook scores `best_conditioned_unet.pt`.
 
 That record is now stale: Notebook 08 was re-run (50 epochs, test L1 0.091750) and the notebook's provenance guard compares inference against the live summary, so a run today stops at `RuntimeError: Inference does not reproduce the Notebook 08 test metrics`. Point it at `best_checkpoint.pt` (or relax the guard) and re-run before citing an inference number.
 
@@ -478,21 +479,21 @@ That record is now stale: Notebook 08 was re-run (50 epochs, test L1 0.091750) a
 
 ### Result: no improvement on this subset
 
-| Metric | Notebook 08 (Conditioned) | Notebook 09 (Semantic) | Δ (09 − 08) |
-| --- | ---: | ---: | ---: |
-| Best epoch | 38 | 38 | 0 |
-| Best validation masked L1 | 0.085491 | 0.090805 | +0.005314 |
-| Test masked L1 | 0.091750 | 0.100871 | **+0.009121** |
-| Test masked PSNR | 19.3738 dB | 18.434 dB | **−0.940 dB** |
-| Expert A test L1 | 0.088233 | 0.105005 | +0.016772 |
-| Expert E test L1 | 0.090134 | 0.095682 | +0.005548 |
-| Mean epoch time | 43.16 s | 69.65 s | +26.49 s |
+| Metric                    | Notebook 08 (Conditioned) | Notebook 09 (Semantic) |   Δ (09 − 08) |
+| ------------------------- | ------------------------: | ---------------------: | ------------: |
+| Best epoch                |                        38 |                     38 |             0 |
+| Best validation masked L1 |                  0.085491 |               0.090805 |     +0.005314 |
+| Test masked L1            |                  0.091750 |               0.100871 | **+0.009121** |
+| Test masked PSNR          |                19.3738 dB |              18.434 dB | **−0.940 dB** |
+| Expert A test L1          |                  0.088233 |               0.105005 |     +0.016772 |
+| Expert E test L1          |                  0.090134 |               0.095682 |     +0.005548 |
+| Mean epoch time           |                   43.16 s |                69.65 s |      +26.49 s |
 
 Both columns are now the same code path (migrated notebooks on `FiveKTrainer`, `conf/train.yaml` and `conf/train_semantic.yaml`, 60-epoch budget). An earlier pair of runs (08 0.084386 at epoch 62, 09 0.103028 at epoch 54) was produced by two different training loops and is superseded.
 
 Source: `outputs/experiments/notebook09_semantic_conditioned_full_training/` (`experiment_summary.json`, `notebook08_vs_notebook09_comparison.csv`); W&B run `mcb6wat1`.
 
-The semantic variant is slower and worse in test reconstruction at equal width, while its *validation* loss is higher too (0.0908 vs 0.0855) — so with the 60-epoch budget the earlier "validation nearly tied" reading no longer holds. The honest reading: on 198 sources with 256×256 crops, a frozen 512-px ADE20k prior does not add usable signal, and its extra cost is real. The same pattern shows in the preference-free pair (08.1 vs 07.6). Keep it as a documented negative result; do not present it as an improvement.
+The semantic variant is slower and worse in test reconstruction at equal width, while its _validation_ loss is higher too (0.0908 vs 0.0855) — so with the 60-epoch budget the earlier "validation nearly tied" reading no longer holds. The honest reading: on 198 sources with 256×256 crops, a frozen 512-px ADE20k prior does not add usable signal, and its extra cost is real. The same pattern shows in the preference-free pair (08.1 vs 07.6). Keep it as a documented negative result; do not present it as an improvement.
 
 **Status:** re-run on 2026-12-05 under the shared trainer, and the table above is that run. One caveat about the saved outputs: the file's last recorded execution ended in a device-mismatch error in the packaging round-trip (`load_model_package` defaulted to CPU); the cell has since been fixed, so the notebook's saved outputs are stale and its final two sections (ColorGrader acceptance, 08-vs-09 table) did not execute in that session. The package was still written, because the save precedes the failing load.
 
@@ -504,6 +505,22 @@ The semantic variant is slower and worse in test reconstruction at equal width, 
 **Measured result (pre-retrain):** test masked L1 0.103028, PSNR 18.4743 dB, 194 pairs / 40 sources, best epoch 54 — matching the 54-epoch Notebook 09 run that `best_semantic_model_package.pt` used to hold. Notebook 09 has since been re-run (best epoch 38, test L1 0.100871) and rewrote that package, so this inference record is stale; re-run the notebook to refresh it.
 
 **Status:** Complete.
+
+## Notebook 10 — SegFormer Encoder + Conditioned U-Net Decoder (M7)
+
+**File:** `10_segformer_encoder_unet_decoder.ipynb`
+**Config:** `conf/train_segformer_unet.yaml` (`architecture: segformer_unet_conditioned`)
+**Purpose:** Test whether a hierarchical transformer encoder with a convolutional decoder beats the M3 convolutional U-Net.
+
+- New architecture, not a semantic-prior variant: the convolutional encoder (`enc1..enc4`, `bottleneck`) is **removed**. A pretrained SegFormer-B0 (`SegformerModel`, no ADE20k decode head) supplies four hierarchical feature maps; a new decoder projects (2b/4b/8b/8b), upsample-fuses with 3×3 convs and double-convs, and refines to full resolution. FiLM is applied at the bottleneck and at every fusion output.
+- Conditioning is the M3 mechanism unchanged: seven preferences → MLP, expert → embedding, concatenated, projected to `condition_dim`, used by `FiLM`.
+- Encoder trainability is configurable (`frozen` default / `partial` / `full`); `frozen` keeps the 3,319,392 backbone parameters out of the optimizer and forces `eval()`. Trainable decoder + conditioning at `base_channels=16`: 1,288,355 (M3: 2,041,139).
+- Same records, split, crop, loss, batch size, LR, schedule and checkpoint-selection rule as Notebooks 08 and 09.
+- Architecture and conditioning checks (four stage shapes, full-resolution RGB output, no segmentation logits, gradient reach, preference/expert sensitivity, batch 1 and 4, frozen-encoder check) run before training; the test split is evaluated once after selection.
+- Artifacts: `outputs/experiments/notebook10_segformer_unet/` (`experiment_summary.json`, `training_history.csv`, `test_per_*_metrics.csv`, preview panel, `m3_m4_m7_comparison.csv`), package at `outputs/checkpoints/best_segformer_unet_package.pt`. Gradio: `--segformer-unet-checkpoint`.
+- Design notes and limitations: `docs/model_m7_segformer_unet.md`.
+
+**Status:** experiment scaffolded and verified end-to-end on a 1-epoch, 2-batch smoke run (notebook cells executed as a script); no full 60-epoch run recorded yet, so there are no M7 metrics to quote. Do not report M7 as better or worse until the run completes.
 
 ---
 
@@ -519,25 +536,25 @@ Added after the notebooks were first written; new experiments should use it inst
 
 ## Overall Workflow and Current Status
 
-| Stage | Component | Responsibility | Current status |
-|---|---|---|---|
-| 1 | Notebook 01 | Understand Lightroom catalog structure | Completed |
-| 2 | Notebook 02 | Pilot Develop-parameter mapping | Completed for pilot |
-| 3 | Notebook 02B | Full-catalog record-level metadata export | **Completed** (25,000 rows) |
-| 4 | `download_fivek_full.py` | Download train/val/test with experts A–E | Script ready; full download not started |
-| 5 | Notebook 03 | Join catalog metadata with DNG/TIFF inventory | Available subset done; full run pending download |
-| 6 | Notebook 04 | Rendering, alignment, validity masks | Available subset done; storage policy required before full run |
-| 7 | Notebook 05 | Dataset and DataLoaders | Done for subset; package version in use |
-| 8 | Notebook 06 | Color-pipeline diagnostics | Partially completed |
-| 9 | Notebook 07 | U-Net smoke / overfit checks | Completed |
-| 10 | Notebook 07.5 | Image-only baseline (ablation) | **Completed on subset** (test L1 0.1128 vs 0.0918 conditioned) |
-| 10b | Notebook 07.6 | Expert-only baseline (X, E) | **Completed on subset** (test L1 0.0964, 51 epochs) |
-| 10c | Notebook 08.1 | Expert-only semantic M6 (X, E + SegFormer) | **Completed on subset** (test L1 0.0984, 52 epochs) |
-| 11 | Notebook 08 | Conditioned training, selection, test | **Completed on subset** (test L1 0.0918, best epoch 38) |
-| 12 | Notebook 08.5 | Inference-only rerun of the 08 checkpoint | Inference record predates the retrain; guard now fails until it scores `best_checkpoint.pt` |
-| 13 | Notebook 09 | Semantic-conditioned variant | **Completed on subset** (test L1 0.1009, best epoch 38) |
-| 14 | Notebook 09.5 | Inference-only rerun of the 09 checkpoint | Inference record predates the retrain; re-run to refresh |
-| 15 | Full-dataset training | Scale beyond 200 sources | Blocked on stages 4–6 |
+| Stage | Component                | Responsibility                                | Current status                                                                              |
+| ----- | ------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 1     | Notebook 01              | Understand Lightroom catalog structure        | Completed                                                                                   |
+| 2     | Notebook 02              | Pilot Develop-parameter mapping               | Completed for pilot                                                                         |
+| 3     | Notebook 02B             | Full-catalog record-level metadata export     | **Completed** (25,000 rows)                                                                 |
+| 4     | `download_fivek_full.py` | Download train/val/test with experts A–E      | Script ready; full download not started                                                     |
+| 5     | Notebook 03              | Join catalog metadata with DNG/TIFF inventory | Available subset done; full run pending download                                            |
+| 6     | Notebook 04              | Rendering, alignment, validity masks          | Available subset done; storage policy required before full run                              |
+| 7     | Notebook 05              | Dataset and DataLoaders                       | Done for subset; package version in use                                                     |
+| 8     | Notebook 06              | Color-pipeline diagnostics                    | Partially completed                                                                         |
+| 9     | Notebook 07              | U-Net smoke / overfit checks                  | Completed                                                                                   |
+| 10    | Notebook 07.5            | Image-only baseline (ablation)                | **Completed on subset** (test L1 0.1128 vs 0.0918 conditioned)                              |
+| 10b   | Notebook 07.6            | Expert-only baseline (X, E)                   | **Completed on subset** (test L1 0.0964, 51 epochs)                                         |
+| 10c   | Notebook 08.1            | Expert-only semantic M6 (X, E + SegFormer)    | **Completed on subset** (test L1 0.0984, 52 epochs)                                         |
+| 11    | Notebook 08              | Conditioned training, selection, test         | **Completed on subset** (test L1 0.0918, best epoch 38)                                     |
+| 12    | Notebook 08.5            | Inference-only rerun of the 08 checkpoint     | Inference record predates the retrain; guard now fails until it scores `best_checkpoint.pt` |
+| 13    | Notebook 09              | Semantic-conditioned variant                  | **Completed on subset** (test L1 0.1009, best epoch 38)                                     |
+| 14    | Notebook 09.5            | Inference-only rerun of the 09 checkpoint     | Inference record predates the retrain; re-run to refresh                                    |
+| 15    | Full-dataset training    | Scale beyond 200 sources                      | Blocked on stages 4–6                                                                       |
 
 ### Immediate next tasks
 

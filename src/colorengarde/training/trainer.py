@@ -436,6 +436,12 @@ class FiveKTrainer:
             "random_seed": self.config.seed,
             "wandb_url": self._wandb_url,
         }
+        # Architecture-specific constructor keywords (e.g. the SegFormer backbone name
+        # and encoder trainability) so a bare checkpoint can be rebuilt without the
+        # notebook that produced it.
+        architecture_kwargs = getattr(self.model, "architecture_kwargs", None)
+        if architecture_kwargs:
+            payload["architecture_kwargs"] = dict(architecture_kwargs)
         torch.save(payload, path)
 
     def load_checkpoint(self, path: str | Path) -> dict:

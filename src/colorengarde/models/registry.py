@@ -14,6 +14,7 @@ from .unet import (
     ImageOnlyUNet,
     SemanticConditionedUNet,
 )
+from .segformer_unet import SegformerUNetConditioned
 
 MODEL_REGISTRY: dict[str, Type[nn.Module]] = {
     "conditioned_unet_film": ConditionedUNet,
@@ -21,6 +22,7 @@ MODEL_REGISTRY: dict[str, Type[nn.Module]] = {
     "expert_conditioned_unet": ExpertConditionedUNet,
     "expert_semantic_conditioned_unet": ExpertSemanticConditionedUNet,
     "semantic_conditioned_unet": SemanticConditionedUNet,
+    "segformer_unet_conditioned": SegformerUNetConditioned,
 }
 
 # What a fully conditioned model consumes. Classes predating ``conditioning_inputs``

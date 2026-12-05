@@ -58,6 +58,11 @@ EXPERT_SEMANTIC_RESULT_NOTE = (
     "Develop preferences are not model inputs, so they had no effect."
 )
 
+# M7 keeps the full (X, P, E) contract but replaces the convolutional encoder with a
+# pretrained SegFormer-B0. Sliders and the expert selector stay live; only the label
+# differs, so a loaded package is never advertised as the plain U-Net.
+SEGFORMER_UNET_LABEL = "SegFormer U-Net"
+
 # Longest side of the images embedded for the comparison viewer. The viewer never
 # upsamples beyond the largest rendition (models run on at most 1024 px), so this
 # is only a ceiling. With several models on screen the payload holds up to
@@ -416,10 +421,11 @@ def build_ui(
     image_only_checkpoint_path: str | Path | None = None,
     expert_only_checkpoint_path: str | Path | None = None,
     expert_semantic_checkpoint_path: str | Path | None = None,
+    segformer_unet_checkpoint_path: str | Path | None = None,
 ):
     """Build the Gradio interface.
 
-    Any of the five checkpoints may be omitted. Every model that loads gets its own
+    Any of the six checkpoints may be omitted. Every model that loads gets its own
     row of renditions; there is no model selector. What each model consumes decides
     how its row behaves:
 
@@ -428,6 +434,8 @@ def build_ui(
     - ``expert_semantic_checkpoint_path`` — (X, E) + SegFormer prior: as above, labelled
       "Expert-only semantic".
     - ``checkpoint_path`` / ``semantic_checkpoint_path`` — (X, P, E): everything live.
+    - ``segformer_unet_checkpoint_path`` — (X, P, E) with a SegFormer-B0 encoder (M7):
+      everything live, labelled "SegFormer U-Net".
     """
     try:
         import gradio as gr
@@ -476,6 +484,7 @@ def build_ui(
     add_model(IMAGE_ONLY_LABEL, image_only_checkpoint_path)
     add_model(EXPERT_ONLY_LABEL, expert_only_checkpoint_path)
     add_model(EXPERT_SEMANTIC_LABEL, expert_semantic_checkpoint_path)
+    add_model(SEGFORMER_UNET_LABEL, segformer_unet_checkpoint_path)
 
     if not model_options:
         failures.append(
@@ -978,6 +987,13 @@ def main():
             "prior). Same behaviour as --expert-only-checkpoint, labelled 'Expert-only semantic'."
         ),
     )
+    parser.add_argument(
+        "--segformer-unet-checkpoint",
+        help=(
+            "SegFormer encoder + conv decoder package (Notebook 10, M7: X + P + E). "
+            "Sliders and the expert selector are live; labelled 'SegFormer U-Net'."
+        ),
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
@@ -987,10 +1003,12 @@ def main():
         or args.image_only_checkpoint
         or args.expert_only_checkpoint
         or args.expert_semantic_checkpoint
+        or args.segformer_unet_checkpoint
     ):
         parser.error(
             "provide at least one of --checkpoint, --semantic-checkpoint, "
-            "--image-only-checkpoint, --expert-only-checkpoint, --expert-semantic-checkpoint"
+            "--image-only-checkpoint, --expert-only-checkpoint, --expert-semantic-checkpoint, "
+            "--segformer-unet-checkpoint"
         )
     # Gradio 6 applies presentation (theme/css/head) at launch time, not on Blocks.
     build_ui(
@@ -999,6 +1017,7 @@ def main():
         args.image_only_checkpoint,
         args.expert_only_checkpoint,
         args.expert_semantic_checkpoint,
+        args.segformer_unet_checkpoint,
     ).launch(
         server_name=args.host,
         server_port=args.port,

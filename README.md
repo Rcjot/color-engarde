@@ -363,6 +363,15 @@ colorengarde-ui `
   --expert-semantic-checkpoint outputs/checkpoints/best_expert_semantic_model.pt
 ```
 
+To add the SegFormer-encoder model (Notebook 10, M7), which keeps the sliders and the
+expert selector and is labelled **SegFormer U-Net**:
+
+```powershell
+colorengarde-ui `
+  --checkpoint outputs/checkpoints/best_model_package.pt `
+  --segformer-unet-checkpoint outputs/checkpoints/best_segformer_unet_package.pt
+```
+
 Or through Python:
 
 ```powershell

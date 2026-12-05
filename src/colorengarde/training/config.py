@@ -62,10 +62,12 @@ class TrainingConfig:
         "expert_conditioned_unet",
         "expert_semantic_conditioned_unet",
         "image_only_unet",
+        "segformer_unet_conditioned",
         "semantic_conditioned_unet",
     ] = "conditioned_unet_film"
     patch_size: int = 256
     base_channels: int = 16
+    condition_dim: int = 64
     batch_size: int = 4
     learning_rate: float = 2e-4
     weight_decay: float = 1e-5
@@ -75,6 +77,10 @@ class TrainingConfig:
     seed: int = 42
     num_workers: int = 0
     max_train_batches: int | None = None
+    # SegFormer-backbone settings; ignored by the convolutional architectures.
+    segformer_model_name: str = "nvidia/segformer-b0-finetuned-ade-512-512"
+    encoder_trainable: Literal["frozen", "partial", "full"] = "frozen"
+    encoder_learning_rate: float = 1e-5
 
 
 @dataclass(frozen=True)

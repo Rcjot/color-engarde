@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
 import torch
 
@@ -41,7 +41,7 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
         raise ValueError(f"Incompatible model package; missing keys: {sorted(missing)}")
     architecture = str(payload["architecture_name"])
     model_class = get_model_class(architecture)
-    kwargs = dict(base_channels=int(payload["base_channels"]))
+    kwargs: dict[str, Any] = dict(base_channels=int(payload["base_channels"]))
     expert_only = architecture in {
         "expert_conditioned_unet",
         "expert_semantic_conditioned_unet",
@@ -66,6 +66,15 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
         kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
         if "semantic_input_size" in payload:
             kwargs["semantic_input_size"] = int(payload["semantic_input_size"])
+    if architecture == "segformer_unet_conditioned":
+        # The transformer encoder is rebuilt from its hub name; its weights are in the
+        # state dict, but the module structure has to be constructed first.
+        if "segformer_model_name" not in payload:
+            raise ValueError(
+                "SegFormer U-Net package missing required key: 'segformer_model_name'"
+            )
+        kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
+        kwargs["encoder_trainable"] = str(payload.get("encoder_trainable", "frozen"))
     model = model_class(**kwargs)
     model.load_state_dict(payload["model_state_dict"])
     model.to(device)
