@@ -3,7 +3,7 @@
 # Unknown keys are rejected, so typos fail loudly instead of being ignored.
 
 experiment:
-  num_epochs: 2
+  num_epochs: 60
   output_dir: outputs/training/conditioned_unet
 
   # Weights & Biases. Set enabled: true (or pass --wandb on the CLI) to log runs.
@@ -13,11 +13,11 @@ experiment:
     enabled: true
     project: color-engarde
     entity: null
-    run_name: null # null -> wandb-generated name
+    run_name: notebook8-run-1 # null -> wandb-generated name
     mode: online # online | offline | disabled
-    tags: []
+    tags: [FiLM_expert_standard]
     notes: ""
-    log_images: true # log input/target/prediction panels
+    log_images: false # log input/target/prediction panels
     image_interval: 10 # epochs between image panels
     image_max_items: 4 # validation samples per panel
 
