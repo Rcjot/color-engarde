@@ -83,6 +83,31 @@ class TrainingConfig:
     segformer_model_name: str = "nvidia/segformer-b0-finetuned-ade-512-512"
     encoder_trainable: Literal["frozen", "partial", "full"] = "frozen"
     encoder_learning_rate: float = 1e-5
+    # Gradient-domain objective. 0.0 keeps the original pure masked-L1 run reproducible;
+    # a positive value adds `weight * |∇pred − ∇target|` to the loss, which is the term
+    # that makes lost high-frequency detail expensive instead of free.
+    detail_loss_weight: float = 0.0
+    # Which validation quantity drives checkpointing and the LR plateau: the plain
+    # masked L1 (original behaviour) or the same combined objective used for training.
+    select_metric: Literal["masked_l1", "combined"] = "masked_l1"
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= float(self.detail_loss_weight) <= 1.0:
+            raise ValueError(
+                "detail_loss_weight must be in [0, 1], got "
+                f"{self.detail_loss_weight!r}"
+            )
+        # ``Literal`` is only enforced by OmegaConf for YAML; a plain dict (tests,
+        # scripts) would otherwise accept a typo and silently select on masked L1.
+        if str(self.select_metric) not in ("masked_l1", "combined"):
+            raise ValueError(
+                "select_metric must be 'masked_l1' or 'combined', got "
+                f"{self.select_metric!r}"
+            )
+        if int(self.patch_size) <= 0 or int(self.patch_size) % 16:
+            raise ValueError(
+                f"patch_size must be a positive multiple of 16, got {self.patch_size!r}"
+            )
 
 
 @dataclass(frozen=True)

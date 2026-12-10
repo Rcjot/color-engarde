@@ -152,12 +152,17 @@ def make_dataloader(
     shuffle: bool,
     num_workers: int = 0,
     pin_memory: bool = False,
+    persistent_workers: bool = False,
 ) -> DataLoader:
+    workers = int(num_workers)
     return DataLoader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
-        num_workers=num_workers,
+        num_workers=workers,
         pin_memory=pin_memory,
+        # Worker startup is the dominant per-epoch cost on Windows (spawn); keeping the
+        # workers alive avoids paying it once per epoch. Inert without workers.
+        persistent_workers=bool(persistent_workers) and workers > 0,
         drop_last=False,
     )

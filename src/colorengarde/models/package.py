@@ -42,6 +42,17 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
     architecture = str(payload["architecture_name"])
     model_class = get_model_class(architecture)
     kwargs: dict[str, Any] = dict(base_channels=int(payload["base_channels"]))
+    # The trainer's checkpoints record constructor keywords under ``architecture_kwargs``;
+    # packages saved by ``scripts/train_segformer_detail_512.py`` also flatten them to the
+    # keys below. Accept either shape so a package written from a checkpoint still loads.
+    architecture_kwargs = payload.get("architecture_kwargs") or {}
+
+    def _meta(key: str, default: Any = None) -> Any:
+        value = payload.get(key)
+        if value is None:
+            value = architecture_kwargs.get(key, default)
+        return value
+
     expert_only = architecture in {
         "expert_conditioned_unet",
         "expert_semantic_conditioned_unet",
@@ -59,25 +70,25 @@ def load_model_package(path: str | Path, device: str | torch.device = "cpu"):
             condition_dim=int(payload.get("condition_dim", 64)),
         )
     if "semantic" in architecture:
-        if "segformer_model_name" not in payload:
+        if _meta("segformer_model_name") is None:
             raise ValueError(
                 "Semantic model package missing required key: 'segformer_model_name'"
             )
-        kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
-        if "semantic_input_size" in payload:
-            kwargs["semantic_input_size"] = int(payload["semantic_input_size"])
+        kwargs["segformer_model_name"] = str(_meta("segformer_model_name"))
+        if _meta("semantic_input_size") is not None:
+            kwargs["semantic_input_size"] = int(_meta("semantic_input_size"))
     if architecture.startswith("segformer_unet"):
         # The transformer encoder is rebuilt from its hub name; its weights are in the
         # state dict, but the module structure has to be constructed first.
-        if "segformer_model_name" not in payload:
+        if _meta("segformer_model_name") is None:
             raise ValueError(
                 "SegFormer U-Net package missing required key: 'segformer_model_name'"
             )
-        kwargs["segformer_model_name"] = str(payload["segformer_model_name"])
-        kwargs["encoder_trainable"] = str(payload.get("encoder_trainable", "frozen"))
+        kwargs["segformer_model_name"] = str(_meta("segformer_model_name"))
+        kwargs["encoder_trainable"] = str(_meta("encoder_trainable", "frozen"))
     if architecture == "segformer_unet_detail_conditioned":
         # The detail pathway width is architectural: it changes the refine-block shapes.
-        kwargs["detail_channels"] = int(payload.get("detail_channels", 8))
+        kwargs["detail_channels"] = int(_meta("detail_channels", 8))
     model = model_class(**kwargs)
     model.load_state_dict(payload["model_state_dict"])
     model.to(device)

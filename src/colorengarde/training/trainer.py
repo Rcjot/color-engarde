@@ -21,8 +21,8 @@ from .config import (
     config_as_dict,
     load_experiment_config,
 )
-from .losses import masked_l1_loss
-from .metrics import batch_metrics
+from .losses import combined_loss
+from .metrics import batch_metrics, masked_gradient_l1
 
 __all__ = [
     "ExperimentConfig",
@@ -68,12 +68,19 @@ class FiveKTrainer:
         self.history: dict[str, list[float]] = {
             "train_masked_l1": [],
             "train_psnr": [],
+            "train_masked_detail_l1": [],
             "validation_masked_l1": [],
             "validation_psnr": [],
+            "validation_masked_detail_l1": [],
+            "validation_selection": [],
             "learning_rate": [],
             "epoch_seconds": [],
         }
+        # ``best_validation_loss`` is the *selection score* (see ``select_metric``);
+        # ``best_validation_l1`` records the lowest plain masked L1 seen, so a combined
+        # objective never silently redefines a column other tools read.
         self.best_validation_loss = float("inf")
+        self.best_validation_l1 = float("inf")
         self.best_epoch = 0
 
         # Weights & Biases run state, populated by _init_wandb().
@@ -257,26 +264,35 @@ class FiveKTrainer:
 
                 epoch_seconds = time.perf_counter() - epoch_start
                 learning_rate = float(self.optimizer.param_groups[0]["lr"])
-                self.scheduler.step(validation_metrics["masked_l1"])
+                selection = float(validation_metrics["selection"])
+                self.scheduler.step(selection)
 
                 self.history["train_masked_l1"].append(train_metrics["masked_l1"])
                 self.history["train_psnr"].append(train_metrics["psnr"])
+                self.history["train_masked_detail_l1"].append(
+                    train_metrics["masked_detail_l1"]
+                )
                 self.history["validation_masked_l1"].append(
                     validation_metrics["masked_l1"]
                 )
                 self.history["validation_psnr"].append(validation_metrics["psnr"])
+                self.history["validation_masked_detail_l1"].append(
+                    validation_metrics["masked_detail_l1"]
+                )
+                self.history["validation_selection"].append(selection)
                 self.history["learning_rate"].append(learning_rate)
                 self.history["epoch_seconds"].append(epoch_seconds)
 
-                improvement = (
-                    self.best_validation_loss - validation_metrics["masked_l1"]
+                self.best_validation_l1 = min(
+                    self.best_validation_l1, float(validation_metrics["masked_l1"])
                 )
+                improvement = self.best_validation_loss - selection
                 if improvement > self.config.min_delta:
-                    self.best_validation_loss = validation_metrics["masked_l1"]
+                    self.best_validation_loss = selection
                     self.best_epoch = epoch
                     stale_epochs = 0
                     self.save_checkpoint(
-                        best_path, epoch, validation_metrics["masked_l1"]
+                        best_path, epoch, validation_metrics, selection
                     )
                 else:
                     stale_epochs += 1
@@ -285,6 +301,7 @@ class FiveKTrainer:
                     f"Epoch {epoch}/{self.experiment.num_epochs} | "
                     f"train l1 {train_metrics['masked_l1']:.5f} | "
                     f"val l1 {validation_metrics['masked_l1']:.5f} | "
+                    f"val detail {validation_metrics['masked_detail_l1']:.5f} | "
                     f"val psnr {validation_metrics['psnr']:.2f} | "
                     f"lr {learning_rate:.2e} | {epoch_seconds:.1f}s"
                 )
@@ -295,9 +312,13 @@ class FiveKTrainer:
                             "epoch": epoch,
                             "train/masked_l1": train_metrics["masked_l1"],
                             "train/psnr": train_metrics["psnr"],
+                            "train/masked_detail_l1": train_metrics["masked_detail_l1"],
                             "val/masked_l1": validation_metrics["masked_l1"],
                             "val/psnr": validation_metrics["psnr"],
-                            "val/best_masked_l1": self.best_validation_loss,
+                            "val/masked_detail_l1": validation_metrics["masked_detail_l1"],
+                            "val/selection": selection,
+                            "val/best_masked_l1": self.best_validation_l1,
+                            "val/best_selection": self.best_validation_loss,
                             "metrics/learning_rate": learning_rate,
                             "time/train_seconds": train_seconds,
                             "time/val_seconds": validation_seconds,
@@ -319,7 +340,11 @@ class FiveKTrainer:
 
         metadata = {
             "best_epoch": self.best_epoch,
-            "best_validation_masked_l1": self.best_validation_loss,
+            # Selection score of the saved checkpoint (masked L1 unless select_metric
+            # says otherwise) and the lowest plain masked L1 seen, kept separate.
+            "best_validation_selection": self.best_validation_loss,
+            "checkpoint_selection_metric": str(self.config.select_metric),
+            "best_validation_masked_l1": self.best_validation_l1,
             "history": self.history,
             "training_config": asdict(self.config),
             "experiment_config": config_as_dict(
@@ -337,7 +362,8 @@ class FiveKTrainer:
     def _train_epoch(self, scaler, epoch: int) -> dict:
         self.model.train()
         self._preview_batch = None
-        l1_total = psnr_total = weight_total = 0.0
+        l1_total = psnr_total = detail_total = weight_total = 0.0
+        detail_weight = float(self.config.detail_loss_weight)
         for batch_index, batch in enumerate(self.train_loader):
             if (
                 self.config.max_train_batches is not None
@@ -357,7 +383,7 @@ class FiveKTrainer:
                 from ..models.registry import run_model
 
                 prediction = run_model(self.model, image, preferences, expert_ids)
-                loss = masked_l1_loss(prediction, target, mask)
+                loss = combined_loss(prediction, target, mask, detail_weight)
             scaler.scale(loss).backward()
             scaler.unscale_(self.optimizer)
             torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
@@ -365,19 +391,23 @@ class FiveKTrainer:
             scaler.update()
 
             l1, psnr = batch_metrics(prediction, target, mask)
+            detail = float(masked_gradient_l1(prediction, target, mask).detach().cpu())
             weight = len(batch["input"])
             l1_total += l1 * weight
             psnr_total += psnr * weight
+            detail_total += detail * weight
             weight_total += weight
         return {
             "masked_l1": l1_total / max(weight_total, 1.0),
             "psnr": psnr_total / max(weight_total, 1.0),
+            "masked_detail_l1": detail_total / max(weight_total, 1.0),
             "epoch": epoch,
         }
 
     def evaluate(self, loader) -> dict:
         self.model.eval()
-        l1_total = psnr_total = weight_total = 0.0
+        l1_total = psnr_total = detail_total = weight_total = 0.0
+        detail_weight = float(self.config.detail_loss_weight)
         with torch.inference_mode():
             for batch_index, batch in enumerate(loader):
                 image = batch["input"].to(self.device, non_blocking=True)
@@ -392,9 +422,11 @@ class FiveKTrainer:
 
                     prediction = run_model(self.model, image, preferences, expert_ids)
                 l1, psnr = batch_metrics(prediction, target, mask)
+                detail = float(masked_gradient_l1(prediction, target, mask).cpu())
                 weight = len(batch["input"])
                 l1_total += l1 * weight
                 psnr_total += psnr * weight
+                detail_total += detail * weight
                 weight_total += weight
 
                 # Keep the first validation batch for W&B image panels.
@@ -405,13 +437,28 @@ class FiveKTrainer:
                         "target": target[:limit].detach().cpu(),
                         "prediction": prediction[:limit].detach().cpu(),
                     }
+        masked_l1_mean = l1_total / max(weight_total, 1.0)
+        masked_detail_mean = detail_total / max(weight_total, 1.0)
+        # Same quantity the training objective optimises, so checkpoint selection cannot
+        # prefer a smoother image just because L1 likes it.
+        selection = (
+            masked_l1_mean
+            if self.config.select_metric == "masked_l1"
+            else masked_l1_mean + detail_weight * masked_detail_mean
+        )
         return {
-            "masked_l1": l1_total / max(weight_total, 1.0),
+            "masked_l1": masked_l1_mean,
             "psnr": psnr_total / max(weight_total, 1.0),
+            "masked_detail_l1": masked_detail_mean,
+            "selection": selection,
         }
 
     def save_checkpoint(
-        self, path: str | Path, epoch: int, validation_loss: float
+        self,
+        path: str | Path,
+        epoch: int,
+        validation_metrics: dict[str, float],
+        selection_score: float,
     ) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,7 +477,13 @@ class FiveKTrainer:
             "preference_std": getattr(self.model, "preference_std", [1.0] * 7),
             "epoch": epoch,
             "best_epoch": epoch,
-            "validation_masked_l1": float(validation_loss),
+            "validation_masked_l1": float(validation_metrics["masked_l1"]),
+            "validation_masked_detail_l1": float(
+                validation_metrics.get("masked_detail_l1", float("nan"))
+            ),
+            "validation_selection": float(selection_score),
+            "selection_metric": str(self.config.select_metric),
+            "detail_loss_weight": float(self.config.detail_loss_weight),
             "training_config": asdict(self.config),
             "experiment_config": asdict(self.experiment),
             "random_seed": self.config.seed,
