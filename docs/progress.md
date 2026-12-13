@@ -13,7 +13,7 @@
 | Baseline Evaluation | ✅ Completed | Held-out test masked L1 0.091750, masked PSNR 19.37 dB on 194 pairs |
 | Semantic Architecture Experiment | ✅ Completed | Same protocol with a frozen SegFormer-B0 ADE20k prior fused into the first encoder stage; test masked L1 0.100871 |
 | Architecture Comparison | ✅ Completed | The semantic variant was worse on validation and test, and 61% slower per epoch, so the plain conditioned U-Net is adopted |
-| Model Fine-tuning | ⏳ Not Started | Condition-sensitivity checks, a second seed, and full-dataset training remain |
+| Conditioning Ablations | ⏳ Next | Image-only, expert-only and semantic baselines, plus condition-sensitivity checks and a second seed |
 
 ## 1. Dataset Progress
 
@@ -77,17 +77,18 @@ Tracking: Weights & Biases runs for Notebook 08 (`3by37er7`) and Notebook 09 (`m
 | Source-image leakage between splits | ✅ Fixed | Source-grouped split; every rendition of a photograph lands in one partition |
 | SegFormer prior adds cost without improving reconstruction | ⏳ Ongoing | Measured and documented; the plain conditioned U-Net remains the model of record, the semantic variant is kept as a negative result |
 | Single seed per model | ⏳ Planned | A second seed and a paired bootstrap over source photographs before treating small differences as real |
-| Full-dataset storage and preprocessing | ⏳ Planned | 1024-pixel maximum-dimension policy validated on the subset; the 5,000-source download is the remaining input gate |
-| Full-resolution inference | ⏳ Not Started | Tiled/overlapping inference with seam blending must be implemented and evaluated before claiming arbitrary-resolution support |
+| Full-dataset storage and preprocessing | ⏭️ Out of scope | The 5,000-source download and preprocessing are not part of this submission; every number here is from the 200-source available subset |
+| Full-resolution inference | ⏭️ Out of scope | The inference path resizes to a fixed maximum dimension; tiled seam-safe inference is left as future work |
 
-## 4. Next Steps (Before Final Submission)
+## 4. Next Steps (Ablation Models)
 
-- [ ] Second seed for both models, report the spread rather than a single number
+The remaining work is model-side, not data-side. Each ablation uses the same 614/158/194 records, crops, schedule and seed as the adopted Notebook 08 model.
+
+- [ ] Image-only baseline `g(X)` — no preferences, no expert ID — to measure what conditioning actually buys
+- [ ] Expert-only baseline `f(X, E)` — separates "knowing which expert" from "knowing the Develop values"
+- [ ] Semantic baseline `f(X, P, E)` + frozen SegFormer prior, kept as the documented negative result
+- [ ] Second seed for each model, reporting the spread instead of a single number
 - [ ] Preference-sensitivity test: hold the photograph fixed and move one Develop control at a time
 - [ ] Expert-sensitivity test: hold the photograph and preferences fixed and switch expert profile
-- [ ] Image-only baseline ablation (same split and schedule) to attribute the result to conditioning
-- [ ] Download and preprocess the full 5,000-source dataset (3,500/500/1,000 source-level split)
-- [ ] Train and evaluate on the full dataset, keeping preprocessing and normalization identical to the subset
-- [ ] Tiled full-resolution inference with seam handling
 - [ ] Record the 5-minute demo video (input, sliders, expert selection, output)
 - [ ] Write the final README with datasets, metrics, artifacts, limitations and run instructions
