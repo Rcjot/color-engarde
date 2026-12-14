@@ -36,6 +36,8 @@ outputs/results/
 /data/
 datasets/
 *.txt
+# ...but the course submission needs a readable dependency file
+!/requirements.txt
 
 # Editor and OS files
 .vscode/
