@@ -207,6 +207,8 @@ def curves_figure():
 
 
 if __name__ == "__main__":
-    architecture_figure()
+    from draw_model_architecture import main as draw_model_architecture
+
+    draw_model_architecture()
     curves_figure()
     print("wrote", OUT / "architecture.png", OUT / "training_curves.png")

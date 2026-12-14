@@ -160,7 +160,7 @@ c = W_c\,\big[\,\mathrm{MLP}(P) \; ; \; \mathrm{Emb}(E)\,\big], \qquad
 F' = F \odot \big(1 + \gamma(c)\big) + \beta(c)
 $$
 
-where `γ, β = Linear(64 → 2C)(c)` and `F` is a feature map of width `C`. FiLM is applied to
+where `γ, β` are predicted from `c` by a `64 → 64 → 2C` MLP and `F` is a feature map of width `C`. FiLM is applied to
 all four encoder stages and to the bottleneck, so both conditions can rescale features at
 every resolution. Output is a `1×1` convolution to 3 channels followed by a sigmoid, in the
 same sRGB `[0,1]` representation as the target.
