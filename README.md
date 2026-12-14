@@ -165,6 +165,16 @@ all four encoder stages and to the bottleneck, so both conditions can rescale fe
 every resolution. Output is a `1×1` convolution to 3 channels followed by a sigmoid, in the
 same sRGB `[0,1]` representation as the target.
 
+### Additional architectures: semantic prior and detail pathway
+
+**M4 — semantic-prior U-Net.** M4 keeps M3’s convolutional U-Net and its `(X, P, E)` FiLM conditioning. A frozen ADE20K-pretrained SegFormer-B0 processes a resized copy of the input; its class-probability maps are projected and fused with the first U-Net encoder stage. It is an auxiliary semantic feature branch, not a replacement encoder. In this experiment, the semantic prior did not improve held-out results over M3.
+
+![M4 architecture: M3 convolutional U-Net with frozen SegFormer semantic prior fused at encoder stage 1](docs/images/architecture_m4.png)
+
+**M7.1 — SegFormer U-Net with detail skips.** M7.1 replaces M3’s convolutional encoder with a frozen hierarchical SegFormer-B0 encoder and uses a conditioned convolutional decoder. Since SegFormer’s finest feature map is at H/4, two unconditioned convolutional paths from the RGB input add detail at H/2 and full resolution. Develop values and expert identity still condition the decoder through FiLM. M7.1 achieved the best test masked L1 in the reported ladder; its detail pathway also addresses the softer outputs seen in M7.
+
+![M7.1 architecture: SegFormer encoder, FiLM-conditioned decoder, and half-/full-resolution detail paths](docs/images/architecture_m7_1.png)
+
 Seven models were trained, all on the same 614 / 158 / 194 records, crops, seed and schedule:
 
 | ID   | Registry name                       | Inputs    |                                                                 What changes | Trainable params |
